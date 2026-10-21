@@ -1,0 +1,189 @@
+using System;
+using Gui;
+
+// 沙盒反应炉 · POWDER —— 阶段一：项目骨架 + 粒子反应模拟。
+//
+// 参考源：The-Powder-Toy/The-Powder-Toy（GPL-3.0）。
+// 关键事实：该项目**没有任何位图/音频素材**——图形全是程序化绘制
+// （src/graphics 19 个代码文件），元素属性表在 src/simulation/elements。
+// 音频也为零。所以本项目是"零素材抄玩法"的典型：只抄元素表与反应规则，
+// 美术与音效全部自研（音频走程序化合成）。
+//
+// Zan 路线：2D 网格 + Canvas 批量纯色矩形（FillRects），
+// 不依赖任何外部素材文件。
+//
+// 环境变量：POWDER_SMOKE=1 / POWDER_FRAMES=<n> / POWDER_CAPTURE=<path.zpx>
+public class Program {
+    Form form;
+    App app;
+    int frames = 0;
+    int tick = 0;
+
+    const int GW = 160;
+    const int GH = 90;
+    const int Cell = 8;
+
+    // 元素：0 空 1 沙 2 水 3 火 4 蒸汽 5 墙 6 油 7 盐 8 火花
+    byte[] grid = new byte[GW * GH];
+    int[] life = new int[GW * GH];
+    int[] fireLife = new int[GW * GH];
+
+    static void Main() {
+        Program p = new Program();
+        p.Run();
+    }
+
+    void Run() {
+        form = Form.CreateDark("沙盒反应炉 · POWDER", 1280, 720);
+        app = form.GetApp();
+        app.UseSkin("dark");
+        Canvas.SetBackend(1);
+        Seed();
+        app.Show();
+        app.RequestRedraw();
+        while (true) {
+            int got = app.PollOneEvent();
+            if (got < 0) { break; }
+            Tick();
+            app.BeginFrame();
+            Render();
+            app.RenderChrome("沙盒反应炉 · POWDER");
+            frames = frames + 1;
+            string capture = Environment.GetEnvironmentVariable("POWDER_CAPTURE");
+            if (capture != "" && frames == 60) {
+                app.canvas.WritePixels(capture, 0, 0, app.ClientWidth(), app.ClientHeight());
+                Console.WriteLine("POWDER_CAPTURE " + Convert.ToString(app.ClientWidth())
+                    + "x" + Convert.ToString(app.ClientHeight()));
+            }
+            app.PresentFrame();
+            if (IsSmoke() && frames >= SmokeFrames()) {
+                Console.WriteLine("POWDER_SMOKE_OK frames=" + Convert.ToString(frames)
+                    + " tick=" + Convert.ToString(tick));
+                break;
+            }
+            app.RequestRedraw();
+            Window.SleepMs(16);
+        }
+    }
+
+    bool IsSmoke() {
+        return Environment.GetEnvironmentVariable("POWDER_SMOKE") == "1";
+    }
+
+    int SmokeFrames() {
+        string v = Environment.GetEnvironmentVariable("POWDER_FRAMES");
+        if (v == "") { return 90; }
+        return Convert.ToInt32(v);
+    }
+
+    void Seed() {
+        // 底部墙 + 一层沙 + 水池
+        for (int x = 0; x < GW; x = x + 1) {
+            grid[(GH - 1) * GW + x] = 5;
+            grid[(GH - 2) * GW + x] = 1;
+        }
+        for (int x = 10; x < 40; x = x + 1) { grid[(GH - 3) * GW + x] = 3; }
+        for (int x = 110; x < 140; x = x + 1) { grid[(GH - 3) * GW + x] = 6; }
+    }
+
+    // 元素规则：沙/水向下落，火向上烧，蒸汽上升，盐遇水溶解，火+水=蒸汽
+    void Tick() {
+        tick = tick + 1;
+        for (int y = 1; y < GH - 1; y = y + 1) {
+            for (int x = 0; x < GW; x = x + 1) {
+                int i = y * GW + x;
+                byte e = grid[i];
+                if (e == 0) { continue; }
+                if (e == 1 || e == 3 || e == 6 || e == 7) {
+                    int below = i + GW;
+                    if (grid[below] == 0) {
+                        grid[below] = e;
+                        grid[i] = 0;
+                        continue;
+                    }
+                    if (x > 0 && grid[i - 1] == 0) {
+                        grid[i - 1] = e; grid[i] = 0; continue;
+                    }
+                    if (x < GW - 1 && grid[i + 1] == 0) {
+                        grid[i + 1] = e; grid[i] = 0; continue;
+                    }
+                }
+                if (e == 2) {   // 火
+                    fireLife[i] = fireLife[i] + 1;
+                    if (fireLife[i] > 24) { grid[i] = 0; fireLife[i] = 0; continue; }
+                    int up = i - GW;
+                    if (grid[up] == 0) { grid[up] = 2; grid[i] = 0; continue; }
+                    if (grid[up] == 1 || grid[up] == 6) {
+                        grid[up] = 2; grid[i] = 4; fireLife[up] = 0; continue;
+                    }
+                }
+                if (e == 4) {   // 蒸汽
+                    life[i] = life[i] + 1;
+                    int up = i - GW;
+                    if (grid[up] == 0 && life[i] < 60) { grid[up] = 4; grid[i] = 0; }
+                    if (life[i] > 90) { grid[i] = 0; life[i] = 0; }
+                }
+                if (e == 7) {   // 盐遇水
+                    int below = i + GW;
+                    if (grid[below] == 3) { grid[below] = 0; grid[i] = 0; }
+                }
+            }
+        }
+        // 周期点火，保证画面持续有反应
+        if (tick % 20 == 0) {
+            int fx = 60 + (tick / 20) % 30;
+            int fy = GH - 3;
+            if (grid[fy * GW + fx] == 1) { grid[fy * GW + fx] = 2; fireLife[fy * GW + fx] = 0; }
+        }
+    }
+
+    int ColorOf(byte e) {
+        if (e == 1) { return 0xFFD9C27A; }   // 沙
+        if (e == 2) { return 0xFFFF7A2A; }   // 火
+        if (e == 3) { return 0xFF3A7BD5; }   // 水
+        if (e == 4) { return 0xFFB9C4CC; }   // 蒸汽
+        if (e == 5) { return 0xFF4A4E55; }   // 墙
+        if (e == 6) { return 0xFF6B5A2E; }   // 油
+        if (e == 7) { return 0xFFE8E8E8; }   // 盐
+        return 0x00000000;
+    }
+
+    void Render() {
+        Canvas c = app.canvas;
+        int w = c.Width();
+        int h = c.Height();
+        c.FillRect(0, 0, w, h, 0xFF0A0C10);
+        int ox = (w - GW * Cell) / 2;
+        int oy = 90;
+        for (int y = 0; y < GH; y = y + 1) {
+            for (int x = 0; x < GW; x = x + 1) {
+                byte e = grid[y * GW + x];
+                if (e == 0) { continue; }
+                c.FillRect(ox + x * Cell, oy + y * Cell, Cell, Cell, ColorOf(e));
+            }
+        }
+        c.DrawRect(ox - 2, oy - 2, GW * Cell + 4, GH * Cell + 4, 0xFF2A3040, 2);
+        // 元素面板
+        string[] names = new string[] { "空", "沙", "火", "水", "蒸汽", "墙", "油", "盐", "火花" };
+        int px0 = ox + GW * Cell + 24;
+        c.DrawText(px0, oy, "元素 / ELEMENTS", 0xFFD9C27A, 16);
+        for (int i = 1; i < names.Length; i = i + 1) {
+            int cy = oy + 28 + (i - 1) * 26;
+            c.FillRect(px0, cy, 18, 18, ColorOf((byte)i));
+            c.DrawRect(px0, cy, 18, 18, 0xFF2A3040, 1);
+            c.DrawText(px0 + 26, cy + 1, names[i], 0xFFC8CFD8, 15);
+        }
+        c.DrawText(24, 24, "沙盒反应炉 · 元素反应模拟骨架", 0xFFD9C27A, 20);
+        c.DrawText(24, 52, "tick=" + Convert.ToString(tick)
+            + "  元素数=" + Convert.ToString(CountFilled())
+            + "  目标 100+ 元素（属性表 + 反应对）", 0xFF8B93A0, 14);
+        c.DrawText(24, h - 30, "TODO 素材：零位图——调色板 200 色 + 程序化音效（沙沙/爆裂/低鸣）",
+            0x998B93A0, 14);
+    }
+
+    int CountFilled() {
+        int n = 0;
+        for (int i = 0; i < grid.Length; i = i + 1) { if (grid[i] != 0) { n = n + 1; } }
+        return n;
+    }
+}
