@@ -1,8 +1,9 @@
-# 沙盒反应炉 构建：编译 client/src/ 下全部 .zan → 可执行文件。
+# 粉末工坊 构建：编译 client/src/ 下全部 .zan → 可执行文件。
 #
-# 公共包（Gui / Game.Kit / Game.Foundation / Game.Tactics …）住在 zan-lang
-# 仓库的 packages/ 下，编译要带 --package-project 指向包根：仓库内 = 仓库根；
-# 项目搬到仓库外后 = zan-lang 仓库，由 $ZAN_HOME 或 -PackageProject 指定。
+# 公共包（Gui / Game.Kit / Game.Foundation）住在 zan-lang 仓库的
+# packages/ 下，编译要带 --package-project 指向包根：仓库内 = 仓库根；
+# 项目搬到仓库外后 = zan-lang 仓库（或它的干净 worktree），由
+# $ZAN_HOME 或 -PackageProject 指定。
 # assets/ 由 zanc 自动内嵌进 exe（入口源文件带目录前缀时才会定位到），
 # 这里再在 exe 旁留一份磁盘副本——运行时磁盘优先，换图即生效。
 param(
@@ -13,15 +14,47 @@ param(
     # 透传给 zanc 的额外参数（如 --publish --target android-arm64 ...）
     [string[]]$ZancArgs = @()
 )
+
+# 找公共包根（含 packages/ 的目录）：从本项目往上找同名 zan-lang 检出。
+function Find-PackageRoot([string]$projectDir) {
+    $dir = [IO.Path]::GetFullPath($projectDir)
+    for ($i = 0; $i -lt 4; $i++) {
+        $parent = Split-Path -Parent $dir
+        if (-not $parent -or $parent -eq $dir) { break }
+        $dir = $parent
+        $candidate = Join-Path $dir 'zan-lang'
+        if (Test-Path (Join-Path $candidate 'packages')) { return $candidate }
+    }
+    return ''
+}
+
+# 找编译器：$ZAN_HOME → PATH → 仓库旁边的 zan-lang 检出。
+function Find-Compiler([string]$projectDir) {
+    if ($env:ZAN_HOME) {
+        $local = Join-Path $env:ZAN_HOME 'build/zanc.exe'
+        if (Test-Path $local) { return $local }
+    }
+    $onPath = Get-Command zanc -ErrorAction SilentlyContinue
+    if ($onPath) { return $onPath.Source }
+    $root = Find-PackageRoot $projectDir
+    if ($root) {
+        $candidate = Join-Path $root 'build/zanc.exe'
+        if (Test-Path $candidate) { return $candidate }
+    }
+    throw '找不到 zanc：请设置 $env:ZANC 或 $env:ZAN_HOME，或把 zan-lang 检出放在本项目旁边'
+}
+
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $repo = Split-Path -Parent $project
 if (-not $Compiler) {
-    $local = if ($env:ZAN_HOME) { Join-Path $env:ZAN_HOME 'build/zanc.exe' } else { '' }
-    if ($local -and (Test-Path $local)) { $Compiler = $local } else { $Compiler = (Get-Command zanc -ErrorAction Stop).Source }
+    $Compiler = Find-Compiler $project
 }
 if (-not $Stdlib -and $env:ZAN_HOME) { $Stdlib = Join-Path $env:ZAN_HOME 'stdlib' }
-if (-not $PackageProject) { if ($env:ZAN_HOME) { $PackageProject = $env:ZAN_HOME } else { throw '需要 $env:ZAN_HOME 指向 zan-lang 仓库（公共包在它的 packages/ 下）' } }
+if (-not $PackageProject) {
+    if ($env:ZAN_HOME) { $PackageProject = $env:ZAN_HOME }
+    else { $PackageProject = Find-PackageRoot $project }
+}
 if (-not $Output) { $Output = Join-Path $repo 'build/powder' }
 $Output = [IO.Path]::GetFullPath($Output)
 New-Item -ItemType Directory -Force -Path $Output | Out-Null

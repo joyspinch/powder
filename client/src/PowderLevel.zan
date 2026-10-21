@@ -1,0 +1,289 @@
+using System;
+using System.Collections.Generic;
+
+// 一条图纸目标（关卡的验收条件）。
+//
+// kind 0 = 烧尽木架：灰烬数达到初始木格数（擦掉木架不算数——完成度靠灰烬证明）
+// kind 1 = 注满区域：矩形内某材料达到指定格数
+// kind 2 = 堆沙过线：矩形内标线以上的沙达到指定格数
+// kind 3 = 清空区域：矩形内某材料降到指定格数以下（need=0 即清空）
+public class PowderGoal {
+    public int kind;
+    public int material;
+    public int x;
+    public int y;
+    public int w;
+    public int h;
+    public int need;
+    public int lineY;
+    public string text;
+
+    public PowderGoal(int kind, int material, int x, int y, int w, int h,
+                       int need, int lineY, string text) {
+        this.kind = kind;
+        this.material = material;
+        this.x = x;
+        this.y = y;
+        this.w = w;
+        this.h = h;
+        this.need = need;
+        this.lineY = lineY;
+        this.text = text;
+    }
+}
+
+// 一个关卡：图纸 + 目标 + 判定。
+public class PowderLevel {
+    public int index;
+    public string title;
+    public string brief;
+    public List<PowderGoal> goals;
+    // 初始木格（被烧掉后必须留下同样多的灰）。
+    public int[] woodIdx;
+    // 结构格（柱、容器壁）：被擦掉就判失败。
+    public int[] wallIdx;
+    public int woodAtStart;
+    // 场上材料上限：超过就算"工坊超载"失败。
+    public int particleCap;
+    public string failText;
+
+    public PowderLevel() {
+        this.index = 0;
+        this.title = "";
+        this.brief = "";
+        this.goals = new List<PowderGoal>();
+        this.woodIdx = new int[0];
+        this.wallIdx = new int[0];
+        this.woodAtStart = 0;
+        this.particleCap = 5000;
+        this.failText = "图纸被破坏了";
+    }
+
+    public int GoalCount() { return this.goals.Count; }
+
+    // 目标 i 的完成度（0~100）。
+    public int ProgressOf(PowderGrid g, int gi) {
+        if (gi < 0 || gi >= this.goals.Count) { return 0; }
+        PowderGoal goal = this.goals[gi];
+        if (goal.kind == 0) {
+            if (this.woodAtStart <= 0) { return 100; }
+            int ash = g.CountOf(PowderGrid.Ash);
+            int p = ash * 100 / this.woodAtStart;
+            if (p > 100) { p = 100; }
+            return p;
+        }
+        if (goal.kind == 3) {
+            int left = this.CountIn(g, goal);
+            if (left <= goal.need) { return 100; }
+            return 0;
+        }
+        int have = this.CountIn(g, goal);
+        if (goal.need <= 0) { return 0; }
+        int q = have * 100 / goal.need;
+        if (q > 100) { q = 100; }
+        return q;
+    }
+
+    // 目标 i 是否达成。
+    public bool GoalDone(PowderGrid g, int gi) {
+        return this.ProgressOf(g, gi) >= 100;
+    }
+
+    // 全部目标都达成才算过关。
+    public bool Complete(PowderGrid g) {
+        for (int i = 0; i < this.goals.Count; i = i + 1) {
+            if (!this.GoalDone(g, i)) { return false; }
+        }
+        return this.goals.Count > 0;
+    }
+
+    // 目标损毁：木格被擦掉（没留下灰）或结构格被擦掉。
+    public bool Ruined(PowderGrid g) {
+        for (int i = 0; i < this.woodIdx.Length; i = i + 1) {
+            if (g.cell[this.woodIdx[i]] == PowderGrid.Empty) { return true; }
+        }
+        for (int i = 0; i < this.wallIdx.Length; i = i + 1) {
+            if (g.cell[this.wallIdx[i]] != PowderGrid.Wall) { return true; }
+        }
+        return false;
+    }
+
+    // 损毁原因（给玩家看的失败文案）。
+    public string RuinReason(PowderGrid g) {
+        for (int i = 0; i < this.woodIdx.Length; i = i + 1) {
+            if (g.cell[this.woodIdx[i]] == PowderGrid.Empty) {
+                return "木架被擦掉了——没有灰烬就不算烧透";
+            }
+        }
+        for (int i = 0; i < this.wallIdx.Length; i = i + 1) {
+            if (g.cell[this.wallIdx[i]] != PowderGrid.Wall) {
+                return "图纸结构被擦坏了";
+            }
+        }
+        return this.failText;
+    }
+
+    // 矩形内的材料计数（kind 2 只算标线以上）。
+    int CountIn(PowderGrid g, PowderGoal goal) {
+        int n = 0;
+        for (int yy = goal.y; yy < goal.y + goal.h; yy = yy + 1) {
+            for (int xx = goal.x; xx < goal.x + goal.w; xx = xx + 1) {
+                if (!g.Inside(xx, yy)) { continue; }
+                if (goal.kind == 2 && yy > goal.lineY) { continue; }
+                if (g.At(xx, yy) == goal.material) { n = n + 1; }
+            }
+        }
+        return n;
+    }
+}
+
+// 关卡图纸工厂：五关的布局、目标与结构。
+public class PowderLevels {
+    public const int Count = 5;
+
+    // 造出第 index 关的定义（不含网格内容）。
+    public static PowderLevel Build(int index) {
+        PowderLevel lv = new PowderLevel();
+        lv.index = index;
+        lv.particleCap = 5000;
+        if (index == 0) {
+            lv.title = "第一关 · 引火";
+            lv.brief = "木架横在两根石柱上。用火从下面点它，等火自己烧过去。";
+            lv.goals.Add(new PowderGoal(0, 0, 0, 0, 0, 0, lv.woodAtStart, 0,
+                "烧尽木架"));
+            lv.failText = "木架被擦掉了——没有灰烬就不算烧透";
+        } else if (index == 1) {
+            lv.title = "第二关 · 灌水";
+            lv.brief = "石杯空着。把水浇进去，攒够 60 格。";
+            lv.goals.Add(new PowderGoal(1, PowderGrid.Water, 61, 65, 15, 24, 60, 0,
+                "杯子装满水（60 格）"));
+            lv.failText = "杯壁被擦坏了——水会流光";
+        } else if (index == 2) {
+            lv.title = "第三关 · 堆沙";
+            lv.brief = "石台上有道料槽。把沙灌进去，堆到标线（槽里 25 格）。";
+            lv.goals.Add(new PowderGoal(2, PowderGrid.Sand, 68, 60, 5, 10, 25, 69,
+                "堆沙到标线（25 格）"));
+            lv.failText = "料槽或台子被擦塌了";
+        } else if (index == 3) {
+            lv.title = "第四关 · 燃油";
+            lv.brief = "油浮在石台上，木梁吊在上方。点燃油，火会自己爬上去。";
+            lv.goals.Add(new PowderGoal(3, PowderGrid.Oil, 97, 71, 37, 1, 0, 0,
+                "烧干一整条油"));
+            lv.goals.Add(new PowderGoal(0, 0, 0, 0, 0, 0, 0, 0,
+                "烧尽上方的木梁"));
+            lv.failText = "油或木梁被擦掉了";
+        } else {
+            lv.title = "第五关 · 合流";
+            lv.brief = "两边都要干：左边装水，右边烧木。";
+            lv.goals.Add(new PowderGoal(1, PowderGrid.Water, 31, 69, 15, 20, 50, 0,
+                "左侧杯子装水（50 格）"));
+            lv.goals.Add(new PowderGoal(0, 0, 0, 0, 0, 0, 0, 0,
+                "烧尽右侧木架"));
+            lv.failText = "图纸被破坏了";
+        }
+        return lv;
+    }
+
+    // 把图纸刷进网格，并记下木格与结构格。
+    public static void Paint(PowderGrid g, PowderLevel lv) {
+        g.Clear();
+        List<int> wood = new List<int>();
+        List<int> walls = new List<int>();
+        // 四周的石框（不算结构：擦掉边框不判失败，只是世界漏了个角）。
+        for (int x = 0; x < PowderGrid.W; x = x + 1) {
+            g.Set(x, PowderGrid.H - 1, PowderGrid.Wall);
+        }
+        for (int y = 0; y < PowderGrid.H; y = y + 1) {
+            g.Set(0, y, PowderGrid.Wall);
+            g.Set(PowderGrid.W - 1, y, PowderGrid.Wall);
+        }
+        if (lv.index == 0) {
+            // 两根石柱 + 一根横木梁。
+            for (int y = 44; y <= PowderGrid.H - 2; y = y + 1) {
+                for (int x = 56; x <= 57; x = x + 1) {
+                    g.Set(x, y, PowderGrid.Wall);
+                    walls.Add(g.Index(x, y));
+                }
+                for (int x = 82; x <= 83; x = x + 1) {
+                    g.Set(x, y, PowderGrid.Wall);
+                    walls.Add(g.Index(x, y));
+                }
+            }
+            for (int x = 58; x <= 81; x = x + 1) {
+                g.Set(x, 44, PowderGrid.Wood);
+                wood.Add(g.Index(x, 44));
+            }
+        } else if (lv.index == 1) {
+            // 一只石杯。
+            for (int y = 64; y <= PowderGrid.H - 2; y = y + 1) {
+                g.Set(60, y, PowderGrid.Wall);
+                walls.Add(g.Index(60, y));
+                g.Set(76, y, PowderGrid.Wall);
+                walls.Add(g.Index(76, y));
+            }
+        } else if (lv.index == 2) {
+            // 一座石台 + 一道料槽（沙灌进去不会摊开）。
+            for (int x = 60; x <= 80; x = x + 1) {
+                g.Set(x, 70, PowderGrid.Wall);
+                walls.Add(g.Index(x, 70));
+            }
+            for (int y = 60; y <= 69; y = y + 1) {
+                g.Set(67, y, PowderGrid.Wall);
+                walls.Add(g.Index(67, y));
+                g.Set(73, y, PowderGrid.Wall);
+                walls.Add(g.Index(73, y));
+            }
+        } else if (lv.index == 3) {
+            // 石台 + 一条油 + 上方的木梁。
+            for (int x = 95; x <= 135; x = x + 1) {
+                g.Set(x, 72, PowderGrid.Wall);
+                walls.Add(g.Index(x, 72));
+            }
+            for (int x = 97; x <= 133; x = x + 1) {
+                g.Set(x, 71, PowderGrid.Oil);
+            }
+            for (int x = 108; x <= 118; x = x + 1) {
+                g.Set(x, 63, PowderGrid.Wood);
+                wood.Add(g.Index(x, 63));
+            }
+        } else {
+            // 左边石杯 + 右边木架。
+            for (int y = 68; y <= PowderGrid.H - 2; y = y + 1) {
+                g.Set(30, y, PowderGrid.Wall);
+                walls.Add(g.Index(30, y));
+                g.Set(46, y, PowderGrid.Wall);
+                walls.Add(g.Index(46, y));
+            }
+            for (int y = 40; y <= PowderGrid.H - 2; y = y + 1) {
+                for (int x = 97; x <= 98; x = x + 1) {
+                    g.Set(x, y, PowderGrid.Wall);
+                    walls.Add(g.Index(x, y));
+                }
+                for (int x = 116; x <= 117; x = x + 1) {
+                    g.Set(x, y, PowderGrid.Wall);
+                    walls.Add(g.Index(x, y));
+                }
+            }
+            for (int x = 99; x <= 115; x = x + 1) {
+                g.Set(x, 40, PowderGrid.Wood);
+                wood.Add(g.Index(x, 40));
+            }
+        }
+        lv.woodIdx = ToArray(wood);
+        lv.wallIdx = ToArray(walls);
+        lv.woodAtStart = wood.Count;
+        // 目标 0 的文案要带上木格数（图纸刷完才知道木梁有多长）。
+        for (int i = 0; i < lv.goals.Count; i = i + 1) {
+            if (lv.goals[i].kind == 0) {
+                lv.goals[i].need = lv.woodAtStart;
+                lv.goals[i].text = "烧尽木架（" + Convert.ToString(lv.woodAtStart) + " 格）";
+            }
+        }
+    }
+
+    static int[] ToArray(List<int> list) {
+        int[] arr = new int[list.Count];
+        for (int i = 0; i < list.Count; i = i + 1) { arr[i] = list[i]; }
+        return arr;
+    }
+}

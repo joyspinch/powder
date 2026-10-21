@@ -1,0 +1,380 @@
+using System;
+using Gui;
+using Game.Kit;
+
+// 一个可点的按钮（界面上自己画，不走标准库控件）。
+public class PowderButton {
+    public string label;
+    public int x;
+    public int y;
+    public int w;
+    public int h;
+    public bool enabled;
+    public int kind;      // 0=普通 1=强调
+
+    public PowderButton(string label, int kind, int x, int y, int w, int h, bool enabled) {
+        this.label = label;
+        this.kind = kind;
+        this.x = x;
+        this.y = y;
+        this.w = w;
+        this.h = h;
+        this.enabled = enabled;
+    }
+}
+
+// 画面层：贴图加载 + 网格渲染 + HUD + 菜单/结算。
+//
+// 布局按 1280×720 设计分辨率写死（CDraw.StageViewport 等比映射到窗口）。
+// 所有格子都走真实位图（CDraw.BlitImage）：贴图找不到时退回纯色，不崩。
+public class PowderView {
+    public const int DesignW = 1280;
+    public const int DesignH = 720;
+    // 网格区左上角（格子尺寸由 PowderGrid.Cell 决定）。
+    public const int GridX = 16;
+    public const int GridY = 92;
+    // 底部材料面板。
+    public const int PanelY = 640;
+    public const int PanelH = 80;
+    // 右侧图纸卡片。
+    public const int CardX = 992;
+    public const int CardY = 92;
+    public const int CardW = 272;
+    public const int CardH = 540;
+
+    public string bgPath = "";
+    public string panelPath = "";
+    public string sandPath = "";
+    public string woodPath = "";
+    public string wallPath = "";
+    public string waterPath = "";
+    public string firePath = "";
+    public string fire2Path = "";
+    public string smokePath = "";
+    public string oilPath = "";
+    public bool artReady;
+
+    // 载入贴图（磁盘优先；找不到就留空，后面走纯色兜底）。
+    public void LoadAssets() {
+        this.bgPath = PowderView.FindAsset("assets/bg_board.png");
+        this.panelPath = PowderView.FindAsset("assets/panel.png");
+        this.sandPath = PowderView.FindAsset("assets/sand.png");
+        this.woodPath = PowderView.FindAsset("assets/wood.png");
+        this.wallPath = PowderView.FindAsset("assets/wall.png");
+        this.waterPath = PowderView.FindAsset("assets/water.png");
+        this.firePath = PowderView.FindAsset("assets/fire.png");
+        this.fire2Path = PowderView.FindAsset("assets/fire2.png");
+        this.smokePath = PowderView.FindAsset("assets/smoke.png");
+        this.oilPath = PowderView.FindAsset("assets/oil.png");
+        this.artReady = this.bgPath != "" && this.sandPath != ""
+            && this.firePath != "" && this.wallPath != "";
+    }
+
+    static string FindAsset(string rel) {
+        string p = Assets.Find(rel);
+        if (!File.Exists(p)) { return ""; }
+        return p;
+    }
+
+    // ----- 文本原语 -------------------------------------------------------
+
+    public void Text(Canvas c, string text, int x, int y, int size, int color) {
+        if (text == null || text == "") { return; }
+        c.DrawText(CDraw.MapX(x), CDraw.MapY(y), text, color, CDraw.MapW(size));
+    }
+
+    public void TextCentered(Canvas c, string text, int cx, int y, int boxW, int size, int color) {
+        if (text == null || text == "") { return; }
+        int tw = Canvas.MeasureText(text, CDraw.MapW(size));
+        c.DrawText(CDraw.MapX(cx - tw / 2), CDraw.MapY(y), text, color, CDraw.MapW(size));
+    }
+
+    // ----- 网格 -----------------------------------------------------------
+
+    // 贴图路径（空串=没有贴图，画纯色）。
+    string TexOf(int m, int x, int y, int tick) {
+        if (m == PowderGrid.Sand) { return this.sandPath; }
+        if (m == PowderGrid.Wood) { return this.woodPath; }
+        if (m == PowderGrid.Wall) { return this.wallPath; }
+        if (m == PowderGrid.Ash) { return this.wallPath; }
+        if (m == PowderGrid.Water) { return this.waterPath; }
+        if (m == PowderGrid.Oil) { return this.oilPath; }
+        if (m == PowderGrid.Smoke) { return this.smokePath; }
+        if (m == PowderGrid.Fire) {
+            if (this.fire2Path == "") { return this.firePath; }
+            return ((tick / 3 + x + y) % 2 == 0) ? this.firePath : this.fire2Path;
+        }
+        return "";
+    }
+
+    public void DrawGrid(Canvas c, PowderGrid g, int tick) {
+        int gw = PowderGrid.W * PowderGrid.Cell;
+        int gh = PowderGrid.H * PowderGrid.Cell;
+        if (this.bgPath != "") {
+            CDraw.BlitImage(c, this.bgPath, PowderView.GridX, PowderView.GridY, gw, gh);
+        } else {
+            CDraw.FillRect(c, PowderView.GridX, PowderView.GridY, gw, gh, 0xFF14171C);
+        }
+        for (int y = 0; y < PowderGrid.H; y = y + 1) {
+            int x = 0;
+            while (x < PowderGrid.W) {
+                int m = g.At(x, y);
+                if (m == PowderGrid.Empty) { x = x + 1; continue; }
+                // 会动的材料逐格贴（火焰/烟/水/油），静态材料按连续段贴。
+                if (m == PowderGrid.Fire || m == PowderGrid.Smoke
+                    || m == PowderGrid.Water || m == PowderGrid.Oil) {
+                    this.DrawCell(c, g, x, y, m, tick);
+                    x = x + 1;
+                    continue;
+                }
+                int run = 1;
+                while (run < 3 && x + run < PowderGrid.W && g.At(x + run, y) == m) {
+                    run = run + 1;
+                }
+                this.DrawRun(c, g, x, y, m, run, tick);
+                x = x + run;
+            }
+        }
+        CDraw.RingRect(c, PowderView.GridX - 2, PowderView.GridY - 2, gw + 4, gh + 4,
+            2, 96, 116, 138, 255);
+    }
+
+    void DrawCell(Canvas c, PowderGrid g, int x, int y, int m, int tick) {
+        int px = PowderView.GridX + x * PowderGrid.Cell;
+        int py = PowderView.GridY + y * PowderGrid.Cell;
+        string tex = this.TexOf(m, x, y, tick);
+        if (tex != "") {
+            CDraw.BlitImage(c, tex, px, py, PowderGrid.Cell, PowderGrid.Cell);
+            return;
+        }
+        CDraw.FillRect(c, px, py, PowderGrid.Cell, PowderGrid.Cell,
+            PowderGrid.ColorOf(m));
+    }
+
+    void DrawRun(Canvas c, PowderGrid g, int x, int y, int m, int run, int tick) {
+        int px = PowderView.GridX + x * PowderGrid.Cell;
+        int py = PowderView.GridY + y * PowderGrid.Cell;
+        int w = run * PowderGrid.Cell;
+        string tex = this.TexOf(m, x, y, tick);
+        if (tex != "") {
+            CDraw.BlitImage(c, tex, px, py, w, PowderGrid.Cell);
+            return;
+        }
+        CDraw.FillRect(c, px, py, w, PowderGrid.Cell, PowderGrid.ColorOf(m));
+    }
+
+    // ----- HUD ------------------------------------------------------------
+
+    // 顶栏：关卡名 + 图纸说明。
+    public void DrawTopBar(Canvas c, PowderLevel lv) {
+        CDraw.FillRect(c, 0, 0, PowderView.DesignW, PowderView.GridY - 4, 0xC00E1116);
+        CDraw.FillRect(c, 0, PowderView.GridY - 4, PowderView.DesignW, 2, 0xFF3E5568);
+        this.Text(c, lv.title, PowderView.GridX, 12, 26, 0xFFF0C674);
+        this.Text(c, lv.brief, PowderView.GridX, 46, 15, 0xFF9FB4C4);
+    }
+
+    // 右侧图纸卡：目标清单 + 进度条 + 操作提示。
+    public void DrawCard(Canvas c, PowderLevel lv, PowderGrid g) {
+        int x = PowderView.CardX;
+        int y = PowderView.CardY;
+        CDraw.RoundRectFill(c, x, y, PowderView.CardW, PowderView.CardH, 8,
+            0x12, 0x16, 0x1C, 0xD0);
+        CDraw.RingRect(c, x, y, PowderView.CardW, PowderView.CardH, 2, 70, 88, 106, 255);
+        this.Text(c, "图纸 · OBJECTIVES", x + 16, y + 14, 15, 0xFF8FB4D8);
+        int ty = y + 42;
+        for (int i = 0; i < lv.GoalCount(); i = i + 1) {
+            PowderGoal goal = lv.goals[i];
+            int prog = lv.ProgressOf(g, i);
+            this.Text(c, goal.text, x + 16, ty, 15, 0xFFE4E9EF);
+            CDraw.RoundRectFill(c, x + 16, ty + 24, PowderView.CardW - 32, 10, 4,
+                0x23, 0x2A, 0x33, 0xFF);
+            int bw = (PowderView.CardW - 32) * prog / 100;
+            if (bw > 0) {
+                if (prog >= 100) {
+                    CDraw.RoundRectFill(c, x + 16, ty + 24, bw, 10, 4, 0x5F, 0xD0, 0x8A, 0xFF);
+                } else {
+                    CDraw.RoundRectFill(c, x + 16, ty + 24, bw, 10, 4, 0xE0, 0xA3, 0x3C, 0xFF);
+                }
+            }
+            this.Text(c, Convert.ToString(prog) + "%", x + PowderView.CardW - 60, ty + 38,
+                13, 0xFF8FA0B0);
+            ty = ty + 58;
+        }
+        ty = ty + 8;
+        CDraw.FillRect(c, x + 16, ty, PowderView.CardW - 32, 1, 0xFF2C3540);
+        ty = ty + 12;
+        this.Text(c, "操作", x + 16, ty, 15, 0xFF8FB4D8);
+        ty = ty + 24;
+        this.Text(c, "1~5 选材料   0 橡皮", x + 16, ty, 14, 0xFFB9C6D4);
+        ty = ty + 20;
+        this.Text(c, "[ ] 改笔刷大小", x + 16, ty, 14, 0xFFB9C6D4);
+        ty = ty + 20;
+        this.Text(c, "左键喷洒 / 右键擦除", x + 16, ty, 14, 0xFFB9C6D4);
+        ty = ty + 20;
+        this.Text(c, "Esc 打开设置", x + 16, ty, 14, 0xFFB9C6D4);
+    }
+
+    // 底部材料面板：五个材料槽 + 橡皮 + 笔刷档位。
+    public void DrawToolPanel(Canvas c, PowderTools tools, int tick) {
+        int y = PowderView.PanelY;
+        if (this.panelPath != "") {
+            CDraw.BlitImage(c, this.panelPath, 0, y, PowderView.DesignW, PowderView.PanelH);
+        } else {
+            CDraw.FillRect(c, 0, y, PowderView.DesignW, PowderView.PanelH, 0xFF1B2027);
+        }
+        CDraw.FillRect(c, 0, y, PowderView.DesignW, 2, 0xFF44576B);
+        int slotW = 104;
+        for (int i = 0; i < PowderTools.MaterialCount; i = i + 1) {
+            int m = PowderTools.MaterialAt(i);
+            int sx = 20 + i * (slotW + 8);
+            int sy = y + 10;
+            bool on = !tools.erasing && tools.material == m;
+            if (on) {
+                CDraw.RoundRectFill(c, sx, sy, slotW, 60, 6, 0x2A, 0x36, 0x44, 0xFF);
+                CDraw.RingRect(c, sx, sy, slotW, 60, 2, 0xE0, 0xA3, 0x3C, 0xFF);
+            } else {
+                CDraw.RoundRectFill(c, sx, sy, slotW, 60, 6, 0x16, 0x1C, 0x24, 0x99);
+                CDraw.RingRect(c, sx, sy, slotW, 60, 2, 0xA8, 0xB6, 0xC4, 0x55);
+            }
+            // 材料图标：真实位图。
+            string tex = this.TexOf(m, 0, 0, tick);
+            if (tex != "") {
+                CDraw.BlitImage(c, tex, sx + 8, sy + 14, 32, 32);
+            } else {
+                CDraw.FillRect(c, sx + 8, sy + 14, 32, 32, PowderGrid.ColorOf(m));
+            }
+            this.Text(c, PowderGrid.NameOf(m), sx + 48, sy + 16, 18,
+                on ? 0xFFF3D089 : 0xFFC3CCD6);
+            this.Text(c, Convert.ToString(i + 1), sx + 48, sy + 38, 14, 0xFF8FA0B0);
+        }
+        // 橡皮槽
+        int ex = 20 + 5 * (slotW + 8);
+        if (tools.erasing) {
+            CDraw.RoundRectFill(c, ex, y + 10, 84, 60, 6, 0x4A, 0x2A, 0x2A, 0xFF);
+            CDraw.RingRect(c, ex, y + 10, 84, 60, 2, 0xE0, 0x5A, 0x4E, 0xFF);
+        } else {
+            CDraw.RoundRectFill(c, ex, y + 10, 84, 60, 6, 0x16, 0x1C, 0x24, 0x99);
+            CDraw.RingRect(c, ex, y + 10, 84, 60, 2, 0xA8, 0xB6, 0xC4, 0x55);
+        }
+        this.Text(c, "橡皮", ex + 14, y + 26, 18, tools.erasing ? 0xFFE8A79E : 0xFFC3CCD6);
+        this.Text(c, "0", ex + 20, y + 46, 14, 0xFF8FA0B0);
+        // 笔刷档位
+        int bx = ex + 110;
+        this.Text(c, "笔刷", bx, y + 16, 16, 0xFF9FB4C4);
+        for (int i = 0; i < PowderTools.MaxBrush; i = i + 1) {
+            if (i < tools.brush) {
+                CDraw.FillCircle(c, bx + 12 + i * 22, y + 46, 8, 0xE0, 0xA3, 0x3C, 0xFF);
+            } else {
+                CDraw.FillCircle(c, bx + 12 + i * 22, y + 46, 5, 0x44, 0x50, 0x5C, 0xFF);
+            }
+        }
+        this.Text(c, Convert.ToString(tools.brush) + " 格", bx + 130, y + 38, 15, 0xFFC3CCD6);
+    }
+
+    // 按钮。
+    public void DrawButton(Canvas c, PowderButton b, bool hover) {
+        int cr = 0x24;
+        int cg = 0x30;
+        int cb = 0x3C;
+        int er = 0x3E;
+        int eg = 0x55;
+        int eb = 0x68;
+        if (b.kind == 1) { cr = 0x2F; cg = 0x6E; cb = 0x8C; er = 0x6F; eg = 0xB6; eb = 0xD6; }
+        if (!b.enabled) { cr = 0x20; cg = 0x26; cb = 0x2C; er = 0x33; eg = 0x3C; eb = 0x46; }
+        if (b.enabled && hover) {
+            if (b.kind == 1) { cr = 0x3E; cg = 0x8F; cb = 0xB0; }
+            else { cr = 0x2C; cg = 0x3C; cb = 0x4C; }
+        }
+        CDraw.RoundRectFill(c, b.x, b.y, b.w, b.h, 6, cr, cg, cb, 0xFF);
+        CDraw.RingRect(c, b.x, b.y, b.w, b.h, 2, er, eg, eb, 0xFF);
+        int text = 0xFFEAF2F8;
+        if (!b.enabled) { text = 0xFF6E7A80; }
+        this.TextCentered(c, b.label, b.x + b.w / 2, b.y + (b.h - 20) / 2, b.w, 19, text);
+    }
+
+    // ----- 画面 -----------------------------------------------------------
+
+    // 菜单：标题 + 累计战绩。
+    public void DrawMenu(Canvas c, int cleared, int bestTimeMs, long grain, int runs) {
+        CDraw.FillRect(c, 0, 0, PowderView.DesignW, PowderView.DesignH, 0xFF0E1116);
+        if (this.bgPath != "") {
+            CDraw.BlitImage(c, this.bgPath, 0, 0, PowderView.DesignW, PowderView.DesignH);
+            CDraw.FillRect(c, 0, 0, PowderView.DesignW, PowderView.DesignH, 0x99101419);
+        }
+        this.TextCentered(c, "粉 末 工 坊", PowderView.DesignW / 2, 96, PowderView.DesignW,
+            54, 0xFFF0C674);
+        this.TextCentered(c, "POWDER · 格子沙盒元素模拟", PowderView.DesignW / 2, 176,
+            PowderView.DesignW, 17, 0xFF9FB4C4);
+        int px = PowderView.DesignW / 2 - 300;
+        int py = 222;
+        CDraw.RoundRectFill(c, px, py, 600, 132, 10, 0x16, 0x1C, 0x24, 0xC0);
+        CDraw.RingRect(c, px, py, 600, 132, 2, 70, 88, 106, 255);
+        this.Text(c, "累计战绩", px + 24, py + 16, 16, 0xFF8FB4D8);
+        this.Text(c, "累计通关 " + Convert.ToString(cleared), px + 24, py + 48, 18, 0xFFE4E9EF);
+        this.Text(c, "最佳用时 " + PowderView.FormatTime(bestTimeMs), px + 24, py + 78, 18, 0xFFE4E9EF);
+        this.Text(c, "累计投放 " + Convert.ToString(grain) + " 格", px + 320, py + 48, 18, 0xFFE4E9EF);
+        this.Text(c, "开局次数 " + Convert.ToString(runs), px + 320, py + 78, 18, 0xFFE4E9EF);
+        this.TextCentered(c, "左键喷洒材料 · 右键擦除 · 数字键 1~5 选材料 · Esc 设置",
+            PowderView.DesignW / 2, PowderView.DesignH - 70, PowderView.DesignW, 16, 0xFF8FA6B4);
+    }
+
+    // 过关浮层。
+    public void DrawLevelClear(Canvas c, string title, string sub) {
+        CDraw.FillRect(c, 0, 0, PowderView.DesignW, PowderView.DesignH, 0x99000000);
+        int px = PowderView.DesignW / 2 - 240;
+        int py = PowderView.DesignH / 2 - 130;
+        CDraw.RoundRectFill(c, px, py, 480, 260, 10, 0x16, 0x1C, 0x24, 0xF0);
+        CDraw.RingRect(c, px, py, 480, 260, 2, 0x5F, 0xD0, 0x8A, 0xFF);
+        this.TextCentered(c, title, px + 240, py + 34, 480, 34, 0xFF5FD08A);
+        this.TextCentered(c, sub, px + 240, py + 92, 480, 17, 0xFFD8E2EC);
+    }
+
+    // 结算画面。
+    public void DrawResult(Canvas c, int sessionCleared, int totalLevels, int elapsedMs,
+                           long grain, int totalCleared, int bestTimeMs, long totalGrain,
+                           int runs) {
+        CDraw.FillRect(c, 0, 0, PowderView.DesignW, PowderView.DesignH, 0xFF0E1116);
+        if (this.bgPath != "") {
+            CDraw.BlitImage(c, this.bgPath, 0, 0, PowderView.DesignW, PowderView.DesignH);
+            CDraw.FillRect(c, 0, 0, PowderView.DesignW, PowderView.DesignH, 0xAA101419);
+        }
+        this.TextCentered(c, "全部通关 · 工坊交付", PowderView.DesignW / 2, 70,
+            PowderView.DesignW, 40, 0xFFF0C674);
+        int px = PowderView.DesignW / 2 - 300;
+        int py = 140;
+        CDraw.RoundRectFill(c, px, py, 600, 300, 10, 0x16, 0x1C, 0x24, 0xD0);
+        CDraw.RingRect(c, px, py, 600, 300, 2, 224, 163, 60, 255);
+        this.Text(c, "本局", px + 28, py + 20, 16, 0xFF8FB4D8);
+        this.Text(c, "完成关卡 " + Convert.ToString(sessionCleared) + " / "
+            + Convert.ToString(totalLevels), px + 28, py + 52, 20, 0xFFE4E9EF);
+        this.Text(c, "本局用时 " + PowderView.FormatTime(elapsedMs), px + 28, py + 88, 20, 0xFFE4E9EF);
+        this.Text(c, "本局投放 " + Convert.ToString(grain) + " 格", px + 28, py + 124, 20, 0xFFE4E9EF);
+        this.Text(c, "累计", px + 320, py + 20, 16, 0xFF8FB4D8);
+        this.Text(c, "累计通关 " + Convert.ToString(totalCleared), px + 320, py + 52, 20, 0xFFE4E9EF);
+        this.Text(c, "最佳用时 " + PowderView.FormatTime(bestTimeMs), px + 320, py + 88, 20, 0xFFE4E9EF);
+        this.Text(c, "累计投放 " + Convert.ToString(totalGrain) + " 格", px + 320, py + 124, 20, 0xFFE4E9EF);
+        this.Text(c, "开局次数 " + Convert.ToString(runs), px + 320, py + 160, 20, 0xFFE4E9EF);
+    }
+
+    // 失败浮层。
+    public void DrawFailed(Canvas c, string reason, string sub) {
+        CDraw.FillRect(c, 0, 0, PowderView.DesignW, PowderView.DesignH, 0x99000000);
+        int px = PowderView.DesignW / 2 - 240;
+        int py = PowderView.DesignH / 2 - 120;
+        CDraw.RoundRectFill(c, px, py, 480, 240, 10, 0x1A, 0x14, 0x16, 0xF0);
+        CDraw.RingRect(c, px, py, 480, 240, 2, 0xE0, 0x5A, 0x4E, 0xFF);
+        this.TextCentered(c, "工坊停工", px + 240, py + 34, 480, 34, 0xFFE05A4E);
+        this.TextCentered(c, reason, px + 240, py + 92, 480, 18, 0xFFE8C0B8);
+        this.TextCentered(c, sub, px + 240, py + 124, 480, 15, 0xFF9AA6B2);
+    }
+
+    // 毫秒 → "m:ss.mmm"。
+    public static string FormatTime(int ms) {
+        if (ms <= 0) { return "--"; }
+        int m = ms / 60000;
+        int s = (ms / 1000) % 60;
+        int r = ms % 1000;
+        return Convert.ToString(m) + ":" + (s < 10 ? "0" : "") + Convert.ToString(s)
+            + "." + (r < 100 ? (r < 10 ? "00" : "0") : "") + Convert.ToString(r);
+    }
+}

@@ -1,28 +1,73 @@
-# 沙盒反应炉 无头冒烟：编译后在 UiDriver 下跑几帧再退出。
+# 粉末工坊 无头测试：玩法断言 → 存档两遍 → 无头冒烟。
 #
-# 判据：exe 编译得过、帧循环不崩、POWDER 冒烟标记能让程序跑满若干帧
-# 自行退出（顺带验证资源查找路径通不通）。GUI 游戏没有断言式用例套件，
-# 这里以"进程按脚本正常退出 + 输出冒烟标记"为通过条件。
-#
-# 另外跑**两遍**：第一遍写出存档（局数 1），第二遍是新进程，必须读回
-# 第一遍写的档（局数 2）——证明存档真的落盘、真的读得回来。
+# 三段：
+#   1. powder_test_OK        —— 玩法断言用例（材料规则/画笔/关卡判定/确定性）
+#   2. powder_SAVE_OK runs=1 -> runs=2
+#                          —— 第一遍进程写出存档，第二遍是新进程必须读回
+#   3. powder_SMOKE_OK       —— 无头冒烟跑满帧自行退出
 param(
     [string]$Compiler = $env:ZANC,
     [string]$PackageProject = '',
-    [int]$TimeoutSeconds = 90
+    [int]$TimeoutSeconds = 120
 )
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $repo = Split-Path -Parent $project
 if (-not $Compiler) {
     $local = if ($env:ZAN_HOME) { Join-Path $env:ZAN_HOME 'build/zanc.exe' } else { '' }
-    if ($local -and (Test-Path $local)) { $Compiler = $local } else { $Compiler = (Get-Command zanc -ErrorAction Stop).Source }
+    if ($local -and (Test-Path $local)) { $Compiler = $local }
+    else {
+        $onPath = Get-Command zanc -ErrorAction SilentlyContinue
+        if ($onPath) { $Compiler = $onPath.Source }
+        else {
+            $dir = [IO.Path]::GetFullPath($project)
+            for ($i = 0; $i -lt 4; $i++) {
+                $parent = Split-Path -Parent $dir
+                if (-not $parent -or $parent -eq $dir) { break }
+                $dir = $parent
+                $candidate = Join-Path $dir 'zan-lang/build/zanc.exe'
+                if (Test-Path $candidate) { $Compiler = $candidate; break }
+            }
+        }
+    }
 }
-if (-not $PackageProject) { if ($env:ZAN_HOME) { $PackageProject = $env:ZAN_HOME } else { throw '需要 $env:ZAN_HOME 指向 zan-lang 仓库（公共包在它的 packages/ 下）' } }
+if (-not $Compiler) { throw '找不到 zanc：请设置 $env:ZANC 或 $env:ZAN_HOME' }
+if (-not $PackageProject) {
+    if ($env:ZAN_HOME) { $PackageProject = $env:ZAN_HOME }
+    else {
+        $dir = [IO.Path]::GetFullPath($project)
+        for ($i = 0; $i -lt 4; $i++) {
+            $parent = Split-Path -Parent $dir
+            if (-not $parent -or $parent -eq $dir) { break }
+            $dir = $parent
+            $candidate = Join-Path $dir 'zan-lang'
+            if (Test-Path (Join-Path $candidate 'packages')) { $PackageProject = $candidate; break }
+        }
+    }
+}
+if (-not $PackageProject) { throw '找不到公共包根（--package-project）：请设置 $env:ZAN_HOME' }
 $out = Join-Path $repo 'build/powder'
 & (Join-Path $PSScriptRoot 'build.ps1') -Compiler $Compiler -PackageProject $PackageProject -Output $out
 $exe = Join-Path $out 'Powder.exe'
 if (-not (Test-Path $exe)) { throw "缺少可执行文件：$exe" }
+
+# --- 第一段：玩法断言 ---
+# 源码要排除 main.zan（它带 Main()，用例自己的 Main 才是入口）。
+$caseSources = @(Get-ChildItem (Join-Path $project 'src') -Recurse -File -Filter *.zan |
+    Where-Object { $_.Name -ne 'main.zan' } |
+    Sort-Object FullName | ForEach-Object { $_.FullName })
+$case = 'powder_test.zan'
+$stem = [IO.Path]::GetFileNameWithoutExtension($case)
+$caseExe = Join-Path $out "$stem.exe"
+& $Compiler (@((Join-Path $project "tests/$case")) + $caseSources +
+    @('--auto-stdlib', '--package-project', $PackageProject, '-o', $caseExe))
+if ($LASTEXITCODE -ne 0) { throw "玩法用例编译失败：$case (zanc=$LASTEXITCODE)" }
+$caseOut = & $caseExe 2>&1 | Out-String
+if ($LASTEXITCODE -ne 0) { throw "玩法用例失败：$case`n$caseOut" }
+if ($caseOut -notmatch "$stem OK") { throw "玩法用例输出不对：$case`n$caseOut" }
+$caseOut.Trim() | Write-Host
+Write-Host "${stem}_OK"
+
 # 存档落在临时目录里，不碰玩家机器上的 %LOCALAPPDATA%/Powder。
 $saveDir = Join-Path $out 'savetest'
 if (Test-Path $saveDir) { Remove-Item $saveDir -Recurse -Force }
@@ -30,7 +75,7 @@ New-Item -ItemType Directory -Force $saveDir | Out-Null
 $env:POWDER_SAVE = $saveDir
 # 冒烟标记：跑满 N 帧后程序自行退出（不走 UiDriver 脚本，避免桌面事件污染）
 $env:POWDER_SMOKE = '1'
-$env:POWDER_FRAMES = '90'
+$env:POWDER_FRAMES = '120'
 $log = Join-Path $out 'powder_smoke.log'
 if (Test-Path $log) { Remove-Item $log -Force }
 $proc = Start-Process -FilePath $exe -WorkingDirectory $out -PassThru -WindowStyle Hidden `
@@ -43,7 +88,7 @@ if ($proc.ExitCode -ne 0) { throw "无头冒烟失败：exit=$($proc.ExitCode)" 
 if (-not (Select-String -Path $log -Pattern 'POWDER_SMOKE_OK' -Quiet)) {
     throw "无头冒烟未收尾（缺 POWDER_SMOKE_OK）：$log"
 }
-# 存档落盘 + 读回：第二遍是新进程，必须读回第一遍写的档（局数 1 -> 2）。
+# 存档落盘 + 读回：第二遍是新进程，必须读回第一遍写的档（runs=1 -> 2）。
 $saveLine = Select-String -Path $log -Pattern 'POWDER_SAVE' | Select-Object -First 1
 if (-not $saveLine) { throw "没有存档输出行（POWDER_SAVE）：$log" }
 if ($saveLine.Line -notmatch 'runs=1') {

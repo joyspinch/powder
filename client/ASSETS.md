@@ -1,52 +1,56 @@
-# powder · 沙盒反应炉 · 素材清单
+# 粉末工坊 · POWDER —— 素材清单
 
-参考 The Powder Toy 的元素化学反应玩法；**零位图**——元素表与程序化绘制思路可借鉴，素材一律现场生成，不进人工作品集。
+> 位图与音效全部为本项目自制：位图由 `gpt-image-2.5` 生成后经洪泛抠底 / 裁边 /
+> 缩放入库，音效由 Python 合成（22050Hz / 单声道 / 16bit PCM WAV）。
+> 参考源 The Powder Toy（GPL-3.0）只提供**玩法思路**（元素粒子反应表），
+> **没有取用任何素材**。
 
-**总量**：图片 104 张（其中 100 张可程序化生成）/ 音频 0 个文件（3 套程序化合成）
-**P0 图片**：0 张（元素调色板 200 个色值是常量表、不出图；100 张元素图标与 4 件 UI 按总账均为 P1）
-**参考源**：The Powder Toy —— GPL-3.0；只抄元素表与程序化绘制思路，无素材可抄。
+**总量**：位图 10 张（合计 521 KB）+ 音效 8 个（合计 70 KB）= 约 0.53 MB
+（口径要求单项目 0.3~1.5 MB）。
 
-## 一、需要自制的图片
+## 一、位图（client/assets/）
 
-| 类别 | 数量 | 规格 | 用途 | 优先级 |
+| 文件 | 尺寸 | 字节 | 用途 | 生成提示词（英文） |
 |---|---|---|---|---|
-| 元素调色板 | 100 元素 × 2（主色 + 发光色）= 200 色值 | — | 直接进代码常量表，不出图 | P0 |
-| 元素图标 | 100 | 16×16 | 元素选择面板（可程序化生成） | P1 |
-| UI | 4 | — | 搜索框 / 元素网格 / 属性面板 / 工具栏 | P1 |
+| `bg_board.png` | 384×384 | 401 KB | **噪点底板**：整块工坊石台地面，铺在网格区底 | seamless dark speckled charcoal stone workshop bench surface texture, fine grain and dust, flat even top-down lighting, fills the entire frame, no objects, no text |
+| `sand.png` | 24×24 | 1.1 KB | 沙粒贴图（每格 6px，贴图 4 倍） | seamless texture of fine dry golden beach sand grains, top-down flat even lighting, fills the entire frame, tileable |
+| `wood.png` | 24×24 | 1.3 KB | 木梁 / 木料贴图 | seamless texture of weathered warm brown oak plank wood grain, top-down flat even lighting, fills the entire frame, tileable |
+| `wall.png` | 24×24 | 1.5 KB | 石砖贴图：石柱 / 容器壁 / 地面 / 灰烬 | seamless texture of old grey stone brick masonry wall, flat even lighting, fills the entire frame, tileable |
+| `water.png` | 24×24 | 1.8 KB | 水滴贴图 | a single glossy blue cartoon water droplet splash, game sprite, centered, isolated on a pure black background |
+| `oil.png` | 24×24 | 1.7 KB | 油滴贴图 | a single glossy dark olive green cartoon oil blob, game sprite, centered, isolated on a pure black background |
+| `fire.png` | 24×24 | 1.4 KB | 火苗贴图（动画帧 1） | a single small bright orange cartoon flame with glowing yellow core, game sprite, centered, isolated on a pure black background |
+| `fire2.png` | 24×24 | 1.6 KB | 火苗贴图（动画帧 2，与帧 1 按格子坐标交替） | a single tall yellow and orange cartoon flame with red tips, game sprite, centered, isolated on a pure black background |
+| `smoke.png` | 24×24 | 1.7 KB | 烟团贴图 | a single soft round puff of grey cartoon smoke, game sprite, centered, isolated on a pure black background |
+| `panel.png` | 512×96 | 117 KB | **底部工具面板底板**（金属条），材料槽画在它上面 | a long horizontal dark brushed steel workshop tool panel strip, riveted border, worn metal with faint amber accent stripe, flat front view, fills the entire frame, no text, no icons |
 
-## 二、需要自制的音频
+### 后处理（为什么 AI 图不能直接入库）
 
-| 类别 | 数量 | 规格 | 用途 | 优先级 |
-|---|---|---|---|---|
-| 音 | 3 套程序化合成 | — | 沙沙 / 爆裂 / 低鸣（合成参数，不出文件） | P1 |
+- AI 生成图**没有 alpha 通道、底色是纯黑**：精灵类（水/油/火/烟）先从四边做
+  **黑底洪泛抠图**（只抠与边缘连通的暗色，主体内部的暗部保留），再裁透明边、
+  缩放到显示尺寸的 2~4 倍。
+- 满幅贴图类（底板/沙/木/砖/面板）不做抠图：整幅缩放，运行时按段拉伸贴图。
+- 入库尺寸按显示尺寸的 2 倍以上取（格子 6px → 贴图 24px；底板 384×384 铺
+  960×540 的网格区），避免放大糊。
+- 找不到贴图时**退回纯色绘制**（`PowderGrid.ColorOf`），不崩。
 
-## 三、规格要点（本项目特有）
+## 二、音效（client/assets/sfx/）
 
-- **零位图**：元素调色板的 200 个色值是**代码常量**（总账批次 0 提到的 `client/assets/palette.json` 一类常量表），不是图片，不进素材库、也不占 manifest 图片行。
-- 元素图标 100 张 16×16 由调色板**程序化生成**：主色填充 + 发光色描边，不需要人工作画，属总账批次 4「程序化补量」。
-- 音频 0 个文件：沙沙 / 爆裂 / 低鸣是运行时合成参数（速率、包络、滤波），同样不进素材库。
-- manifest 里这些条目的 `source` 记 `generated`（总账 §1.3），不记 `original`。
-- UI 数量为 4，总账已补齐第 4 件名称：搜索框 / 元素网格 / 属性面板 / **工具栏**。
-- 元素网格是主交互面，图标行高统一 16px + 固定间距，不混用 24×24 / 32×32 档位。
-- **估算**：按总账统一口径计，像素画 104 张 ≈ 52–104 人日（0.5–1 人日/张）；但其中 100 张元素图标由常量表程序化生成，实际几乎不占人力，真正需人做的是 4 件 UI ≈ 2–4 人日。音频 0 个文件，3 套合成参数不占音频人日。
-
-## 四、可直接取用（仅本项目相关的）
-
-| 来源 | 素材 | 授权 | 限制 |
+| 文件 | 字节 | 触发时机 | 合成方式 |
 |---|---|---|---|
-| The Powder Toy | 零 | GPL-3.0 | 只抄元素表与程序化绘制思路；无素材可抄 |
+| `click.wav` | 1.1 KB | UI 按钮点击、键盘切材料 | 1.18kHz 方波 + 1.76kHz 正弦，5ms 起音 |
+| `paint.wav` | 3.4 KB | 喷洒材料（沙/油/火/木） | 低通噪声 + 指数衰减包络（沙沙声） |
+| `erase.wav` | 2.8 KB | 右键擦除格子 | 下滑低通噪声 |
+| `splash.wav` | 5.6 KB | 喷洒水 | 900→160Hz 指数下滑正弦 + 水声噪声 |
+| `ignite.wav` | 7.3 KB | 火点燃木/油（有冷却限频） | 宽带噼啪噪声 + 70Hz 低频火声 |
+| `levelup.wav` | 13.4 KB | 关卡完成 | C-E-G-C 上行琶音（铃状包络） |
+| `fail.wav` | 11.8 KB | 关卡失败（目标损毁 / 超载） | 420→70Hz 下滑锯齿 |
+| `win.wav` | 24.8 KB | 全部通关（结算画面） | 六音号角式旋律 |
 
-## 五、红线（仅本项目相关的）
+音效走公共包 `Game.Foundation.SfxBank`：`SfxBank.LoadAll("assets/sfx", names)`
+磁盘优先 + 内嵌兜底，`bank.Play(name, gain, cooldownMs)` 限频；**没有声卡时
+整个音效库静默失效，游戏照常跑**。
 
-| 来源 | 问题 | 处置 |
-|---|---|---|
-| Mindustry 素材 | GPLv3 传染 + 第三方素材许可未声明 | 只当**规范**参考（尺寸/描边/色槽），不取像素 |
+## 三、可直接取用
 
-> 第四章没有针对 The Powder Toy 的专门红线行；其 GPL-3.0 与"无素材可抄"已在上表登记。
-
-## 六、制作批次
-
-- 批次 0（P0，先行）：100 元素 × 2 = 200 个色值常量表落进代码，这是全部素材的前置。
-- 批次 1（P1）：100 张 16×16 元素图标由常量表程序化生成，UI 底板同步程序化。
-- 批次 2（音频）：3 套合成参数（沙沙 / 爆裂 / 低鸣）写成代码参数，不产出音频文件。
-- 可复用：调色板常量表与其它项目的统一基色阶对齐；元素图标由脚本产出，可低成本扩到 200+ 元素。
+无。本项目的位图与音效全部自制，第三方素材仅作玩法参考（The Powder Toy，
+GPL-3.0，不取用任何文件）。
