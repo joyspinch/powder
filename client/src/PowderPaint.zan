@@ -1,0 +1,99 @@
+using System;
+using Gui;
+using Game.Kit;
+
+// 画布上的"美术底板"绘制原语：九宫格切图 + 带阴影的文字。
+//
+// 为什么自己切：引擎**没有 border-image**，CSS 那套九宫格不存在；贴图只能
+// 整幅贴，要拉伸出板子就得自己裁源矩形拼 9 块（角固定、边横/竖拉伸、
+// 中间拉伸）。做法照 CardPaint.NineSlice / ArenaView.DrawNineSlice。
+//
+// 底板由 `client/tools/bake_assets.py` 烘出：所有细节（切角、铆钉、托架）
+// 都在角上，中间保持平滑——中间会被横向拉到 1200px，放噪声就成条纹了。
+public class PowderPaint {
+    // 九宫格底板：把 path 切成 9 块拼到目标矩形。border 是**源图像素**的
+    // 切角宽度（与 bake_assets.py 画板子的切角一致）。
+    public static void NineSlice(Canvas c, string path, int x, int y, int w, int h,
+                                 int border) {
+        if (path == "" || w <= 0 || h <= 0) { return; }
+        string key = CDraw.BlitSource(c, path);
+        if (key == null) { return; }
+        int sw = Canvas.ImageWidth(key);
+        int sh = Canvas.ImageHeight(key);
+        if (sw <= 0 || sh <= 0) { return; }
+        int b = border;
+        if (b * 2 >= sw) { b = sw / 2; }
+        if (b * 2 >= sh) { b = sh / 2; }
+        if (b < 1) { return; }
+        if (w < b * 2 || h < b * 2) {
+            // 目标比切角还窄：退化成整幅拉伸。
+            PowderPaint.Slice(c, key, x, y, w, h, 0, 0, sw, sh);
+            return;
+        }
+        int midW = sw - b * 2;
+        int midH = sh - b * 2;
+        // 四角。
+        PowderPaint.Slice(c, key, x, y, b, b, 0, 0, b, b);
+        PowderPaint.Slice(c, key, x + w - b, y, b, b, sw - b, 0, b, b);
+        PowderPaint.Slice(c, key, x, y + h - b, b, b, 0, sh - b, b, b);
+        PowderPaint.Slice(c, key, x + w - b, y + h - b, b, b, sw - b, sh - b, b, b);
+        // 四边。
+        PowderPaint.Slice(c, key, x + b, y, w - b * 2, b, b, 0, midW, b);
+        PowderPaint.Slice(c, key, x + b, y + h - b, w - b * 2, b, b, sh - b, midW, b);
+        PowderPaint.Slice(c, key, x, y + b, b, h - b * 2, 0, b, b, midH);
+        PowderPaint.Slice(c, key, x + w - b, y + b, b, h - b * 2, sw - b, b, b, midH);
+        // 中心。
+        PowderPaint.Slice(c, key, x + b, y + b, w - b * 2, h - b * 2, b, b, midW, midH);
+    }
+
+    // 一块切片：目标矩形在前、源矩形在后（源坐标是**原图像素**）。
+    public static void Slice(Canvas c, string key, int dx, int dy, int dw, int dh,
+                             int sx, int sy, int sw, int sh) {
+        if (dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0) { return; }
+        c.BlitImage(key, CDraw.MapX(dx), CDraw.MapY(dy), CDraw.MapW(dw), CDraw.MapW(dh),
+                    sx, sy, sw, sh);
+    }
+
+    // 文字宽度（逻辑像素）。Canvas.MeasureText 返回设备像素，而布局写在
+    // 逻辑坐标里——不换算回去，视口缩放后居中文字就会跑偏。
+    public static int MeasureLogical(string text, int size) {
+        if (text == null || text == "") { return 0; }
+        int dev = Canvas.MeasureText(text, CDraw.MapW(size));
+        if (CDraw.vpS <= 0) { return dev; }
+        return dev * 65536 / CDraw.vpS;
+    }
+
+    // 带阴影的文字：压在游戏画面上时必须带阴影才读得清（先在 (1,1) 偏移
+    // 处画一层暗色，再画正文）。
+    public static void TextShadow(Canvas c, string text, int x, int y, int size,
+                                  int color) {
+        if (text == null || text == "") { return; }
+        c.DrawText(CDraw.MapX(x + 1), CDraw.MapY(y + 1), text,
+            PowderPalette.Shadow, CDraw.MapW(size));
+        c.DrawText(CDraw.MapX(x), CDraw.MapY(y), text, color, CDraw.MapW(size));
+    }
+
+    public static void TextCenteredShadow(Canvas c, string text, int cx, int y,
+                                          int size, int color) {
+        if (text == null || text == "") { return; }
+        int tw = PowderPaint.MeasureLogical(text, size);
+        int tx = cx - tw / 2;
+        PowderPaint.TextShadow(c, text, tx, y, size, color);
+    }
+
+    // 描边文字（标题级）：四向偏移画一圈描边色，再画正文。
+    public static void TextOutlined(Canvas c, string text, int cx, int y, int size,
+                                    int color, int outline) {
+        if (text == null || text == "") { return; }
+        int tw = PowderPaint.MeasureLogical(text, size);
+        int tx = cx - tw / 2;
+        int px = CDraw.MapX(tx);
+        int py = CDraw.MapY(y);
+        int fs = CDraw.MapW(size);
+        c.DrawText(px - 1, py, text, outline, fs);
+        c.DrawText(px + 1, py, text, outline, fs);
+        c.DrawText(px, py - 1, text, outline, fs);
+        c.DrawText(px, py + 1, text, outline, fs);
+        c.DrawText(px, py, text, color, fs);
+    }
+}

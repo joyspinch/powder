@@ -439,6 +439,35 @@ public class PowderTest {
         Ok(true, "没有声卡时播放不崩");
     }
 
+    // ----- 美术化 UI（底板 / 皮肤包 / 色板）--------------------------------
+    static void TestUiArt() {
+        // UI 底板必须在磁盘上：缺了就退回纯色块，界面又变回"圆角矩形 + 纯色"。
+        Ok(File.Exists(Assets.Find("assets/ui_panel.png")), "面板底板在磁盘上");
+        Ok(File.Exists(Assets.Find("assets/ui_plate.png")), "按钮底板在磁盘上");
+        Ok(File.Exists(Assets.Find("assets/ui_plate_primary.png")),
+            "强调按钮底板在磁盘上");
+        Ok(File.Exists(Assets.Find("assets/ui_slot.png")), "材料槽底板在磁盘上");
+        Ok(File.Exists(Assets.Find("assets/ui_rail.png")), "进度条导轨在磁盘上");
+        Ok(File.Exists(Assets.Find("assets/ui_strip.png")), "底部工具条底板在磁盘上");
+        Ok(File.Exists(Assets.Find("assets/skins/powder/skin.css")),
+            "皮肤包在磁盘上");
+        // 皮肤包必须与 exe 同级：Gui.Styling.Skin.Roots 查的是 exe/skins/。
+        Ok(File.Exists(Assets.ExeDir() + "/skins/powder/skin.css"),
+            "皮肤包与 exe 同级（UseSkin 能找到）");
+        Ok(File.Exists(Assets.ExeDir() + "/skins/base.css"),
+            "控件基线 base.css 与 exe 同级");
+        PowderView view = new PowderView();
+        view.LoadAssets();
+        Ok(view.panelPath != "" && view.platePath != "" && view.railPath != "",
+            "视图能拿到 UI 底板");
+        // 色板：同一个语义只有一个颜色。
+        Ok(PowderPalette.Ember != PowderPalette.Brass, "强调色与描边色不同");
+        Ok(PowderPalette.TextPrimary != PowderPalette.TextSecondary,
+            "主文字与次文字不同");
+        Ok(PowderGrid.ColorOf(PowderGrid.Sand) == PowderPalette.MatSand,
+            "格子兜底色来自色板");
+    }
+
     static void Main() {
         TestGrid();
         TestSand();
@@ -451,6 +480,7 @@ public class PowderTest {
         TestFlow();
         TestAssets();
         TestSfx();
+        TestUiArt();
         Console.WriteLine("powder_test checks=" + Convert.ToString(checks)
             + " failures=" + Convert.ToString(failures));
         if (failures > 0) {

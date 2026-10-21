@@ -102,15 +102,17 @@ public class PowderGrid {
     }
 
     // 贴图缺失时的兜底纯色（每种材料一个固定色）。
+    // 颜色定义在 PowderPalette（项目唯一色板）——这里只做"材料 → 颜色"的
+    // 映射，别处不再写裸色值。
     public static int ColorOf(int m) {
-        if (m == PowderGrid.Sand) { return 0xFFD9C27A; }
-        if (m == PowderGrid.Water) { return 0xFF3A7BD5; }
-        if (m == PowderGrid.Oil) { return 0xFF6B5A2E; }
-        if (m == PowderGrid.Fire) { return 0xFFFF7A2A; }
-        if (m == PowderGrid.Wood) { return 0xFF8A5A2B; }
-        if (m == PowderGrid.Smoke) { return 0xFF9AA3AC; }
-        if (m == PowderGrid.Wall) { return 0xFF4A4E55; }
-        if (m == PowderGrid.Ash) { return 0xFF6E6560; }
+        if (m == PowderGrid.Sand) { return PowderPalette.MatSand; }
+        if (m == PowderGrid.Water) { return PowderPalette.MatWater; }
+        if (m == PowderGrid.Oil) { return PowderPalette.MatOil; }
+        if (m == PowderGrid.Fire) { return PowderPalette.MatFire; }
+        if (m == PowderGrid.Wood) { return PowderPalette.MatWood; }
+        if (m == PowderGrid.Smoke) { return PowderPalette.MatSmoke; }
+        if (m == PowderGrid.Wall) { return PowderPalette.MatWall; }
+        if (m == PowderGrid.Ash) { return PowderPalette.MatAsh; }
         return 0x00000000;
     }
 }

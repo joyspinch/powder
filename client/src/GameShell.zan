@@ -30,12 +30,14 @@ public class GameShell {
         this.store = new GameSaveStore(dir, "powder", 2);
         this.settings = new GameSettings().At(dir + "/settings.json");
         // 笔刷大小：开局默认的喷洒范围（游戏中还能用 [ ] 临时调）。
-        this.settings.AddIntChoice("brush", "笔刷大小", 2,
+        // 标签要短：设置浮层的内容盒只有 320 宽，名字太长会被截成
+        // "笔刷..."。
+        this.settings.AddIntChoice("brush", "笔刷", 2,
             new List<int> { 1, 2, 3, 4, 5 });
         // 音效：关掉就只剩画面反馈。
         this.settings.AddBool("sfx", "音效", true);
         // 网格辅助线：显示格子分隔，便于对准图纸。
-        this.settings.AddBool("guide", "网格辅助线", false);
+        this.settings.AddBool("guide", "网格线", false);
         this.settings.Load();
         this.model = new SettingsModel(this.settings);
         this.overlay = new SettingsOverlay(this.model);

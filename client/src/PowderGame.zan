@@ -47,7 +47,7 @@ public class PowderGame : IGuiHostLoop {
     public bool pressOnButton;
     public bool smokeMode;
     // 演示模式：0=关 1=空地自动放材料 2=自动烧木架（演示过关浮层）
-    // 3=直接进结算画面（吸引模式/截图验收）。
+    // 3=直接进结算画面（吸引模式/截图验收）4=直接打开设置浮层（皮肤验收）。
     public int demoMode;
     public int smokeFrames;
     public string failReason;
@@ -80,11 +80,21 @@ public class PowderGame : IGuiHostLoop {
 
     public void Start(GuiHost h) {
         this.host = h;
+        // 皮肤包：底座 dark 在前，本游戏的工坊皮肤在后（顺序反了会被盖回去）。
+        // 皮肤目录必须与 exe 同级：build/powder/skins/powder/skin.css
+        // （构建脚本从 client/assets/skins/powder 拷过去，并一并拷上公共包
+        // 的 base.css 组件基线）。
+        h.App().UseSkin("dark");
+        h.App().UseSkin("powder");
         // 设置浮层挂到 HUD 层（标准库控件，盖在画面之上）。
         h.Hud().Add(this.shell.Overlay().Root());
         this.tools.SetBrush(this.shell.Brush());
         // 无头冒烟/演示模式直接进关卡：菜单那一帧不跑模拟。
         if (this.smokeMode || this.demoMode != 0) { this.StartRun(); }
+        if (this.demoMode == 4) {
+            // 截图验收：直接弹出设置浮层（看皮肤包有没有生效）。
+            this.shell.Overlay().SetOpen(true);
+        }
         if (this.demoMode == 3) {
             // 吸引模式：直接进结算画面（截图验收用）。
             this.sessionCleared = PowderLevels.Count;
@@ -127,6 +137,7 @@ public class PowderGame : IGuiHostLoop {
         if (kind == 3) {
             // 鼠标释放：结束喷洒；顺手处理点中的按钮。
             this.mouseDown = false;
+            this.pressOnButton = false;
             if (this.shell.Overlay().IsOpen()) { return; }
             this.BuildButtons();
             int hit = this.HitButton(h.MouseX(), h.MouseY());
@@ -172,7 +183,7 @@ public class PowderGame : IGuiHostLoop {
         } else {
             // 关卡内（含过关/失败浮层）：底下始终是工坊画面。
             this.view.DrawTopBar(c, this.level);
-            this.view.DrawGrid(c, this.sim.grid, this.tick);
+            this.view.DrawGrid(c, this.sim.grid, this.tick, this.shell.Guide());
             if (this.screen == PowderGame.ScreenPlay) {
                 this.view.DrawCard(c, this.level, this.sim.grid);
                 this.view.DrawToolPanel(c, this.tools, this.tick);
@@ -193,7 +204,9 @@ public class PowderGame : IGuiHostLoop {
             bool hover = b.enabled && this.host != null
                 && this.host.MouseX() >= b.x && this.host.MouseX() < b.x + b.w
                 && this.host.MouseY() >= b.y && this.host.MouseY() < b.y + b.h;
-            this.view.DrawButton(c, b, hover);
+            // 按下态：鼠标还按在按钮上时用"按下"底板。
+            bool pressed = hover && this.mouseDown && this.pressOnButton;
+            this.view.DrawButton(c, b, hover, pressed);
         }
     }
 
@@ -301,7 +314,8 @@ public class PowderGame : IGuiHostLoop {
         int cy = (h.MouseY() - PowderView.GridY) / PowderGrid.Cell;
         if (cx < 0 || cx >= PowderGrid.W || cy < 0 || cy >= PowderGrid.H) { return; }
         int n = 0;
-        if (this.mouseButton == 1 || this.tools.erasing) {
+        bool erasing = (this.mouseButton == 1 || this.tools.erasing);
+        if (erasing) {
             n = this.tools.Erase(this.sim.grid, cx, cy);
             if (n > 0) { this.PlaySfx("erase", 0.35, 90); }
         } else {
@@ -315,6 +329,8 @@ public class PowderGame : IGuiHostLoop {
             }
         }
         if (n > 0) {
+            // 短促反馈：这一格闪一下 + 一圈涟漪（玩家看得见因果）。
+            this.view.AddFx(cx, cy, erasing ? PowderFx.KindErase : PowderFx.KindPaint);
             this.sessionGrain = this.sessionGrain + n;
             this.shell.AddGrain(n);
         }

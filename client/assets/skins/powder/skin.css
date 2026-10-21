@@ -1,0 +1,151 @@
+/* skin.css — 粉末工坊 · POWDER 的工坊皮肤包。
+ *
+ * 位置：build/powder/skins/powder/skin.css（exe 同级），由
+ * client/assets/skins/powder/skin.css 拷贝而来；启动时
+ * `host.App().UseSkin("powder")` 应用（**必须在 UseSkin("dark") 之后**，
+ * 否则会被默认皮肤盖回去）。
+ *
+ * 令牌名照 packages/Zan.Gui/src/Gui/skins/base.css 与 Gui.Styling.Theme
+ * 的字段抄，不自造：颜色用 #AARRGGBB（与画布 0xAARRGGBB 同一套），度量用
+ * 十进制。
+ *
+ * ⚠️ 圆角有两组令牌：**真正生效的是 `--border-radius-*`**（Theme 字段
+ * borderRadiusSmall/Medium/Large），`--radius-*` 只在本皮肤自己的规则里
+ * 有效（消费 var(--radius-small) 之类）。两组都写，免得漏。
+ *
+ * 配色：铁灰（台面）+ 炉火橙（强调）+ 黄铜（描边）。与
+ * client/src/PowderPalette.zan 是同一套色值——画布上的 HUD/图纸卡/工具条
+ * 与标准库控件（设置浮层）是两条渲染路径，靠同一份色值统一观感。
+ */
+
+:root {
+  --name: "Powder Workshop";
+  --base: dark;
+  --dark: 1;
+
+  /* 强调色：炉火橙 */
+  --primary: #FFE8862B;
+  --primary-hover: #FFF5A055;
+  --primary-pressed: #FFC06A18;
+
+  /* 状态色 */
+  --success: #FF7FC98A;
+  --success-hover: #FFA8E0B0;
+  --success-pressed: #FF5E9E6B;
+  --warning: #FFE8C86A;
+  --warning-hover: #FFF6D489;
+  --warning-pressed: #FFA8813C;
+  --error: #FFE05A4E;
+  --error-hover: #FFF08A80;
+  --error-pressed: #FFB04038;
+  --info: #FFC79A4E;
+  --info-hover: #FFE8C87A;
+  --info-pressed: #FF8E6528;
+
+  /* 文字：米白 / 素绢 / 灰玉 */
+  --text-primary: #FFF2E7D4;
+  --text-secondary: #FFC0B49E;
+  --text-tertiary: #FF8A8072;
+  --text-disabled: #FF6A6156;
+  --text-inverse: #FF1A1206;
+
+  /* 表面：铁灰台面 */
+  --bg-primary: #FF262019;
+  --bg-secondary: #FF2E271E;
+  --bg-tertiary: #FF3A3126;
+  --bg-hover: #FF463A2C;
+  --bg-active: #FF1A1510;
+  --bg-disabled: #FF241F19;
+
+  /* 描边：黄铜 */
+  --border-primary: #FF7A6A50;
+  --border-secondary: #FF4A4034;
+  --border-hover: #FFC79A4E;
+  --border-focus: #FFE8862B;
+  --divider: #FF443A2E;
+  --overlay: #B014100C;
+
+  --shadow-color: #A6000000;
+  --scrollbar: #FF4A4034;
+  --scrollbar-hover: #FF7A6A50;
+  --tooltip-bg: #FF2E271E;
+  --tooltip-border: #FFC79A4E;
+  --tooltip-text: #FFF2E7D4;
+  --tooltip-text-muted: #FF8A8072;
+
+  /* 度量：工坊件的圆角偏小（铁件是方的），两组圆角令牌都写 */
+  --radius-small: 4;
+  --radius-medium: 8;
+  --radius-large: 12;
+  --border-radius-small: 4;
+  --border-radius-medium: 8;
+  --border-radius-large: 12;
+  --border-width: 1;
+
+  --font-size-tiny: 12;
+  --font-size-small: 13;
+  --font-size-medium: 14;
+  --font-size-large: 16;
+  --font-size-huge: 20;
+}
+
+/* ---- 按钮：锻铁板 + 黄铜边 -------------------------------------------- */
+button {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  border: 1 var(--border-primary);
+  border-radius: var(--radius-small);
+  font-size: var(--font-size-medium);
+}
+button:hover {
+  background: var(--bg-tertiary);
+  border-color: var(--border-hover);
+  color: var(--text-primary);
+}
+button:active {
+  background: var(--bg-active);
+  border-color: var(--border-hover);
+}
+button:focus {
+  border-color: var(--border-focus);
+}
+/* 当前选中的档位：炉火橙实心（设置浮层里"当前值"按钮走这条）。 */
+button.primary {
+  background: var(--primary);
+  color: var(--text-inverse);
+  border: 1 var(--primary);
+}
+button.primary:hover {
+  background: var(--primary-hover);
+  color: var(--text-inverse);
+  border-color: var(--primary-hover);
+}
+button.primary:active {
+  background: var(--primary-pressed);
+  color: var(--text-inverse);
+  border-color: var(--primary-pressed);
+}
+button:disabled {
+  background: var(--bg-disabled);
+  color: var(--text-disabled);
+  border: 1 var(--border-secondary);
+}
+
+/* ---- 文字 ------------------------------------------------------------- */
+label {
+  color: var(--text-primary);
+  font-size: var(--font-size-medium);
+}
+
+/* ---- 设置浮层的内容盒（SettingsOverlay 的 class="card"） ------------- */
+panel.card, card {
+  background: #F2261A16;
+  color: var(--text-primary);
+  border: 1 var(--border-primary);
+  border-radius: var(--radius-medium);
+  box-shadow: 0 8 22 var(--shadow-color);
+  padding: var(--padding-large);
+}
+panel.card::title, card::title {
+  color: #FFE8C87A;
+}

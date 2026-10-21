@@ -59,10 +59,10 @@
 
     powder/
       client/
-        src/          玩法与渲染代码（8 个 .zan，分模块）
-        assets/       10 张位图 + sfx/ 下 8 个 WAV
-        tests/        powder_test.zan（83 条玩法断言）
-        tools/        build.ps1 / test.ps1
+        src/          玩法与渲染代码（11 个 .zan，分模块）
+        assets/       22 张位图 + skins/powder/skin.css + sfx/ 下 8 个 WAV
+        tests/        powder_test.zan（96 条断言）
+        tools/        build.ps1 / test.ps1 / bake_assets.py（位图烘焙脚本）
       build/          编译产物（不入库）
 
 `client/src/` 模块划分：
@@ -71,12 +71,25 @@
 |---|---|
 | `main.zan` | GuiHost 入口 |
 | `PowderGame.zan` | 状态机：菜单 / 游戏中 / 过关 / 结算 / 失败，输入与音效触发 |
-| `PowderGrid.zan` | 网格与材料表（材料号、颜色、直方图统计） |
+| `PowderGrid.zan` | 网格与材料表（材料号、直方图统计；兜底色取自色板） |
 | `PowderSim.zan` | 元素更新规则（确定性模拟） |
 | `PowderTools.zan` | 画笔与材料选择 |
 | `PowderLevel.zan` | 关卡图纸、目标判定、损毁判定 |
-| `PowderView.zan` | 渲染 + 贴图加载（CDraw.BlitImage 真实位图） |
+| `PowderPalette.zan` | **项目唯一色板**（铁灰 + 炉火橙 + 黄铜） |
+| `PowderPaint.zan` | 画布美术原语：九宫格切图、带阴影/描边的文字 |
+| `PowderFx.zan` | 短促反馈（放置/擦除的涟漪） |
+| `PowderView.zan` | 渲染 + 贴图加载（CDraw.BlitImage 真实位图 + 美术底板） |
 | `GameShell.zan` | 存档（累计通关/最佳用时/累计投放/峰值）+ 设置浮层 |
+
+## 界面
+
+- **皮肤包**：`client/assets/skins/powder/skin.css`（工坊风：铁灰 + 炉火橙 +
+  黄铜）。构建时拷到 `build/powder/skins/powder/`，并把公共包的
+  `packages/Zan.Gui/src/Gui/skins/base.css` 一并拷到 `build/powder/skins/`；
+  启动时 `UseSkin("dark")` 之后 `UseSkin("powder")`（顺序反了会被盖回去）。
+- **画布 UI**：面板 / 按钮 / 材料槽 / 进度条导轨 / 底部工具条都走美术底板，
+  九宫格由 `PowderPaint.NineSlice` 自己切（引擎没有 border-image）。
+- **颜色**：一律从 `PowderPalette` 取；皮肤包里的同名色值与它对齐。
 
 ## 编译
 
@@ -91,7 +104,19 @@ pwsh -File client/tools/build.ps1
 
 `build.ps1` 会自己找编译器：`$ZANC` → `$ZAN_HOME/build/zanc.exe` → PATH 上的
 `zanc` → 本项目旁边的 `zan-lang/build/zanc.exe`。产物在 `build/powder/Powder.exe`，
-`client/assets/` 会同时拷一份到 exe 旁边（运行时磁盘优先，换图即生效）。
+`client/assets/` 会同时拷一份到 exe 旁边（运行时磁盘优先，换图即生效），
+皮肤包与 `base.css` 拷到 `build/powder/skins/`（exe 同级，`Skin.Roots` 才找得到）。
+
+## 位图烘焙
+
+位图全部由脚本程序化生成（可复现，不依赖外部服务）：
+
+```powershell
+python client/tools/bake_assets.py
+```
+
+底板、格子贴图、UI 底板都由这一个脚本烘出；改配色先改脚本里的调色板，
+再改 `client/src/PowderPalette.zan` 与 `skin.css`（三处对齐）。
 
 ## 测试
 
@@ -102,7 +127,7 @@ pwsh -File client/tools/test.ps1 -PackageProject D:/project/zan-head
 三段全绿才算过：
 
 ```
-powder_test_OK                 # 玩法断言（83 条）：材料规则 / 画笔 / 关卡判定 / 确定性 / 完整流程
+powder_test_OK                 # 玩法断言（96 条）：材料规则 / 画笔 / 关卡判定 / 确定性 / 完整流程 / UI 底板与皮肤包
 powder_SAVE_OK runs=1 -> runs=2   # 第一遍进程写存档，第二遍（新进程）读回
 powder_SMOKE_OK                # 无头冒烟跑满帧自行退出
 ```
@@ -119,6 +144,7 @@ powder_SMOKE_OK                # 无头冒烟跑满帧自行退出
 | `POWDER_DEMO=1` | 演示：在空地自动放火/水/沙（截图验收用） |
 | `POWDER_DEMO=2` | 演示：一直往木架点火烧，演示"关卡完成"浮层 |
 | `POWDER_DEMO=3` | 演示：直接进结算画面 |
+| `POWDER_DEMO=4` | 演示：直接弹出设置浮层（皮肤包验收用） |
 | `POWDER_SAVE=<dir>` | 存档目录（测试脚本用临时目录） |
 
 截图（抓窗口像素，不是后端画布）：
@@ -133,5 +159,5 @@ python D:/project/zan-lang/scripts/shot_window.py `
 
 - **参考**：The Powder Toy（GPL-3.0）——只借鉴**元素粒子反应表与模拟/渲染分层
   的思路**，没有取用任何素材文件。
-- **红线**：本项目所有位图由 `gpt-image-2.5` 生成、音效由本项目脚本合成，
-  无第三方素材授权问题。
+- **红线**：本项目所有位图由 `client/tools/bake_assets.py` **程序化烘焙**（自有
+  代码，零外部素材），音效由本项目脚本合成，无第三方素材授权问题。
