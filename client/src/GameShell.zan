@@ -1,0 +1,111 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Json;
+using Game.Foundation;
+using Game.Foundation.Gui;
+
+// 沙盒反应炉 · POWDER 的外壳：存档（最大堆积量/最长存活帧数）+ 设置
+// （难度=风力/沙量上限/周期点火）+ 设置浮层。
+//
+// 存档基座（原子写 + 备份回退 + 版本号）与设置逻辑层（档位计算 + 校验 +
+// 落盘）都在公共包 Game.Foundation 里；这里只留"这个游戏存什么、设置有哪
+// 几项"——换个游戏换的正是这两行。
+public class GameShell {
+    GameSaveStore store;
+    GameSettings settings;
+    SettingsModel model;
+    SettingsOverlay overlay;
+    int best;    // 最大堆积量（场景里最多同时存在多少个元素）
+    int alive;   // 最长存活帧数（反应持续进行的最长连续帧数）
+    int aliveCur; // 本次连续存活帧数
+    int runs;    // 局数（每启动一次 +1）
+
+    public GameShell() {
+        string dir = GameShell.SaveDir();
+        Directory.CreateDirectory(dir);
+        this.store = new GameSaveStore(dir, "powder", 1);
+        this.settings = new GameSettings().At(dir + "/settings.json");
+        // 难度：风力档（1 无风 / 2 微风 / 3 大风），吹动下落的沙。
+        this.settings.AddIntChoice("difficulty", "难度", 2,
+            new List<int> { 1, 2, 3 });
+        // 沙量上限：沙堆最多能堆多少，超出的沙会被削掉（落沙也按它封顶）。
+        this.settings.AddIntChoice("sandcap", "沙上限", 240,
+            new List<int> { 160, 240, 320 });
+        // 周期点火：关掉就再没有新火源，反应会彻底停掉。
+        this.settings.AddBool("autofire", "周期点火", true);
+        this.settings.Load();
+        this.model = new SettingsModel(this.settings);
+        this.overlay = new SettingsOverlay(this.model);
+        this.overlay.SetTitle("设置");
+        this.Load();
+    }
+
+    // 存档目录：%LOCALAPPDATA%/Powder（可用 POWDER_SAVE 环境变量覆盖，
+    // 测试脚本靠它把存档落在临时目录里，不污染玩家机器）。
+    static string SaveDir() {
+        string overridden = Environment.GetEnvironmentVariable("POWDER_SAVE");
+        if (overridden != "") { return overridden; }
+        string basePath = Environment.GetEnvironmentVariable("LOCALAPPDATA");
+        if (basePath == "") { basePath = Directory.GetCurrentDirectory(); }
+        return basePath + "/Powder";
+    }
+
+    public SettingsOverlay Overlay() { return this.overlay; }
+    public int Best() { return this.best; }
+    public int Alive() { return this.alive; }
+    public int Runs() { return this.runs; }
+
+    // 当前难度档（1/2/3）——游戏逻辑读它算风力。
+    public int Difficulty() {
+        if (this.settings == null) { return 2; }
+        return this.settings.GetInt("difficulty");
+    }
+
+    // 当前沙量上限（160 / 240 / 320）。
+    public int SandCap() {
+        if (this.settings == null) { return 240; }
+        return this.settings.GetInt("sandcap");
+    }
+
+    // 是否周期点火。
+    public bool AutoFire() {
+        if (this.settings == null) { return true; }
+        return this.settings.GetBool("autofire");
+    }
+
+    // 读档：没有存档就用默认值，不报错。
+    public void Load() {
+        JsonValue data = this.store.Load(0);
+        if (data == null) {
+            this.best = 0; this.alive = 0; this.aliveCur = 0; this.runs = 0;
+            return;
+        }
+        this.best = data.Int("best", 0);
+        this.alive = data.Int("alive", 0);
+        this.aliveCur = 0;
+        this.runs = data.Int("runs", 0);
+    }
+
+    // 记一次观测：堆积量取最大值；反应还在进行就累加连续存活帧数，
+    // 一旦停了连续计数归零（历史最长留在 alive 里）。
+    public void RecordFrame(int filled, bool reacting) {
+        if (filled > this.best) { this.best = filled; }
+        if (reacting) {
+            this.aliveCur = this.aliveCur + 1;
+            if (this.aliveCur > this.alive) { this.alive = this.aliveCur; }
+        } else {
+            this.aliveCur = 0;
+        }
+    }
+
+    // 存档：局数 +1 后落盘。
+    public void Save() {
+        this.runs = this.runs + 1;
+        JsonValue data = JsonValue.NewObject();
+        data.PutInt("best", this.best);
+        data.PutInt("alive", this.alive);
+        data.PutInt("runs", this.runs);
+        this.store.Save(0, data);
+    }
+}

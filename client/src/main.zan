@@ -1,5 +1,6 @@
 using System;
 using Gui;
+using Gui.Backend;
 
 // 沙盒反应炉 · POWDER —— 阶段一：项目骨架 + 粒子反应模拟。
 //
@@ -13,9 +14,11 @@ using Gui;
 // 不依赖任何外部素材文件。
 //
 // 环境变量：POWDER_SMOKE=1 / POWDER_FRAMES=<n> / POWDER_CAPTURE=<path.zpx>
+//          POWDER_SAVE=<dir>（存档目录，测试脚本用临时目录）
 public class Program {
     Form form;
     App app;
+    GameShell shell;
     int frames = 0;
     int tick = 0;
 
@@ -38,15 +41,34 @@ public class Program {
         app = form.GetApp();
         app.UseSkin("dark");
         Canvas.SetBackend(1);
+        // 外壳：存档（最大堆积量/最长存活帧数）+ 设置浮层。浮层是标准库控件，
+        // 盖在直绘画面之上——Esc 开关。
+        this.shell = new GameShell();
+        form.Add(this.shell.Overlay().Root());
         Seed();
         app.Show();
         app.RequestRedraw();
         while (true) {
             int got = app.PollOneEvent();
-            if (got < 0) { break; }
+            if (got < 0) {
+                this.Finish();
+                break;
+            }
+            // Esc 开关设置浮层（只有真有事件时才看键码，否则会拿上一帧的
+            // 残留值反复开关）。
+            if (got == 1 && app.window.EventKind() == 4
+                && app.window.EventKeyCode() == Keys.Escape()) {
+                this.shell.Overlay().Toggle();
+            }
+            this.shell.Overlay().Tick();
             Tick();
             app.BeginFrame();
             Render();
+            // 控件树叠在直绘之上：测量 → 排布 → 绘制。
+            form.MeasureTree(app);
+            form.Arrange(app.ShapeOffX(), app.ContentTop() + app.ShapeOffY(),
+                app.ClientWidth(), app.ClientHeight() - app.ContentTop());
+            form.RenderTree(app);
             app.RenderChrome("沙盒反应炉 · POWDER");
             frames = frames + 1;
             string capture = Environment.GetEnvironmentVariable("POWDER_CAPTURE");
@@ -59,11 +81,20 @@ public class Program {
             if (IsSmoke() && frames >= SmokeFrames()) {
                 Console.WriteLine("POWDER_SMOKE_OK frames=" + Convert.ToString(frames)
                     + " tick=" + Convert.ToString(tick));
+                this.Finish();
                 break;
             }
             app.RequestRedraw();
             Window.SleepMs(16);
         }
+    }
+
+    // 收尾：存档落盘 + 打印读回值（测试脚本靠这行验证"跑两遍读得到"）。
+    void Finish() {
+        this.shell.Save();
+        Console.WriteLine("POWDER_SAVE best=" + Convert.ToString(this.shell.Best())
+            + " alive=" + Convert.ToString(this.shell.Alive())
+            + " runs=" + Convert.ToString(this.shell.Runs()));
     }
 
     bool IsSmoke() {
@@ -89,11 +120,23 @@ public class Program {
     // 元素规则：沙/水向下落，火向上烧，蒸汽上升，盐遇水溶解，火+水=蒸汽
     void Tick() {
         tick = tick + 1;
+        // 难度档（1/2/3）= 风力档：风把下落的沙往右吹。
+        int wind = this.shell.Difficulty() - 1;
+        int cap = this.shell.SandCap();
         for (int y = 1; y < GH - 1; y = y + 1) {
             for (int x = 0; x < GW; x = x + 1) {
                 int i = y * GW + x;
                 byte e = grid[i];
                 if (e == 0) { continue; }
+                // 风：沙在下落途中被吹偏（每帧最多偏一格）。
+                if (e == 1 && wind > 0 && x < GW - 2) {
+                    int step = 5 - wind;   // 风力 1 → 每 4 帧，风力 2 → 每 2 帧
+                    if ((tick + x) % step == 0 && grid[i + 1] == 0) {
+                        grid[i + 1] = e;
+                        grid[i] = 0;
+                        continue;
+                    }
+                }
                 if (e == 1 || e == 3 || e == 6 || e == 7) {
                     int below = i + GW;
                     if (grid[below] == 0) {
@@ -129,12 +172,58 @@ public class Program {
                 }
             }
         }
-        // 周期点火，保证画面持续有反应
-        if (tick % 20 == 0) {
+        // 沙量上限：落沙 + 削峰——超出上限的沙从上层削掉。
+        this.FeedSand(cap);
+        this.TrimSand(cap);
+        // 周期点火，保证画面持续有反应（可在设置里关掉）。点燃这一列
+        // 最下面那颗沙——沙堆起来后火就能顺着沙往上烧。
+        if (this.shell.AutoFire() && tick % 20 == 0) {
             int fx = 60 + (tick / 20) % 30;
             int fy = GH - 3;
+            while (fy < GH - 1 && grid[fy * GW + fx] != 1) { fy = fy + 1; }
             if (grid[fy * GW + fx] == 1) { grid[fy * GW + fx] = 2; fireLife[fy * GW + fx] = 0; }
         }
+        // 观测：堆积量 + 反应是否还活着（火/蒸汽还在 = 活着）。
+        this.shell.RecordFrame(this.CountFilled(), this.ReactingCount() > 0);
+    }
+
+    // 落沙：每 20 帧从顶部落一批沙（总量受沙量上限约束）。
+    void FeedSand(int cap) {
+        if (tick % 20 != 0) { return; }
+        if (this.SandCount() >= cap) { return; }
+        for (int k = 0; k < 20; k = k + 1) {
+            int x = (tick * 7 + k * 11) % GW;
+            int i = GW + x;
+            if (grid[i] == 0) { grid[i] = 1; }
+        }
+    }
+
+    // 削峰：沙量超过上限时，从上层把多余的沙去掉。
+    void TrimSand(int cap) {
+        int extra = this.SandCount() - cap;
+        if (extra <= 0) { return; }
+        for (int y = 1; y < GH - 1 && extra > 0; y = y + 1) {
+            for (int x = 0; x < GW && extra > 0; x = x + 1) {
+                int i = y * GW + x;
+                if (grid[i] == 1) { grid[i] = 0; extra = extra - 1; }
+            }
+        }
+    }
+
+    int SandCount() {
+        int n = 0;
+        for (int i = 0; i < grid.Length; i = i + 1) { if (grid[i] == 1) { n = n + 1; } }
+        return n;
+    }
+
+    // 火与蒸汽的总数——反应是否还在进行。
+    int ReactingCount() {
+        int n = 0;
+        for (int i = 0; i < grid.Length; i = i + 1) {
+            byte e = grid[i];
+            if (e == 2 || e == 4) { n = n + 1; }
+        }
+        return n;
     }
 
     int ColorOf(byte e) {
@@ -177,6 +266,10 @@ public class Program {
         c.DrawText(24, 52, "tick=" + Convert.ToString(tick)
             + "  元素数=" + Convert.ToString(CountFilled())
             + "  目标 100+ 元素（属性表 + 反应对）", 0xFF8B93A0, 14);
+        c.DrawText(24, 70, "风力 " + Convert.ToString(this.shell.Difficulty())
+            + "   沙上限 " + Convert.ToString(this.shell.SandCap())
+            + "   峰值 " + Convert.ToString(this.shell.Best()), 0xFF8B93A0, 14);
+        c.DrawText(24, h - 54, "Esc 打开设置", 0xC09FB0C6, 14);
         c.DrawText(24, h - 30, "TODO 素材：零位图——调色板 200 色 + 程序化音效（沙沙/爆裂/低鸣）",
             0x998B93A0, 14);
     }
