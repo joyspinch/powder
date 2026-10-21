@@ -95,7 +95,7 @@
 
 ```powershell
 # 用干净的包 worktree 编译（公共包在它的 packages/ 下）
-pwsh -File client/tools/build.ps1 -PackageProject D:/project/zan-head
+pwsh -File client/tools/build.ps1 -PackageProject D:/project/zan-lang
 
 # 或者指向 zan-lang 仓库本体
 $env:ZAN_HOME = 'D:/project/zan-lang'
@@ -121,7 +121,7 @@ python client/tools/bake_assets.py
 ## 测试
 
 ```powershell
-pwsh -File client/tools/test.ps1 -PackageProject D:/project/zan-head
+pwsh -File client/tools/test.ps1 -PackageProject D:/project/zan-lang
 ```
 
 三段全绿才算过：
