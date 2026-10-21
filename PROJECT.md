@@ -84,9 +84,9 @@
 ## 界面
 
 - **皮肤包**：`client/assets/skins/powder/skin.css`（工坊风：铁灰 + 炉火橙 +
-  黄铜）。构建时拷到 `build/powder/skins/powder/`，并把公共包的
-  `packages/Zan.Gui/src/Gui/skins/base.css` 一并拷到 `build/powder/skins/`；
-  启动时 `UseSkin("dark")` 之后 `UseSkin("powder")`（顺序反了会被盖回去）。
+  黄铜）。构建时拷到 `build/powder/skins/powder/`；控件基线 `base.css`
+  **不拷**（zanc 自动内嵌 stdlib 的 Gui 皮肤基线，运行时磁盘找不到就回落内嵌
+  那份）；启动时 `UseSkin("dark")` 之后 `UseSkin("powder")`（顺序反了会被盖回去）。
 - **画布 UI**：面板 / 按钮 / 材料槽 / 进度条导轨 / 底部工具条都走美术底板，
   九宫格由 `PowderPaint.NineSlice` 自己切（引擎没有 border-image）。
 - **颜色**：一律从 `PowderPalette` 取；皮肤包里的同名色值与它对齐。
@@ -105,7 +105,8 @@ pwsh -File client/tools/build.ps1
 `build.ps1` 会自己找编译器：`$ZANC` → `$ZAN_HOME/build/zanc.exe` → PATH 上的
 `zanc` → 本项目旁边的 `zan-lang/build/zanc.exe`。产物在 `build/powder/Powder.exe`，
 `client/assets/` 会同时拷一份到 exe 旁边（运行时磁盘优先，换图即生效），
-皮肤包与 `base.css` 拷到 `build/powder/skins/`（exe 同级，`Skin.Roots` 才找得到）。
+皮肤包拷到 `build/powder/skins/`（exe 同级，`Skin.Roots` 才找得到）；控件基线
+`base.css` 由编译器内嵌，不手工拷。
 
 ## 位图烘焙
 

@@ -81,8 +81,9 @@ python client/tools/bake_assets.py --assets <dir>
 - 位置：源码在 `client/assets/skins/powder/`，构建时拷到
   `build/powder/skins/powder/`（**必须与 exe 同级**，`Gui.Styling.Skin.Roots`
   查的是 `exe/skins/` 与 `exe/assets/skins/`）。
-- 同时把公共包的 `packages/Zan.Gui/src/Gui/skins/base.css` 拷到
-  `build/powder/skins/`（组件基线，Gui 只在磁盘上找它）。
+- 控件基线 `base.css` **不拷**：zanc 会自动内嵌 stdlib 的 Gui 皮肤基线
+  （含 base.css 与 dark/light），运行时 `Skin.BaseCss()` 磁盘找不到就回落到
+  内嵌那份——exe 旁再放一份反而会盖住内嵌的新基线。
 - 启动：`host.App().UseSkin("dark")` 之后 `UseSkin("powder")`（顺序反了会被
   默认皮肤盖回去）。
 - 令牌：`:root` 覆写 `--primary(+hover/pressed)`、`--bg-primary/secondary/
