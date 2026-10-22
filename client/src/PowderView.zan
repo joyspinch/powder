@@ -31,8 +31,8 @@ public class PowderButton {
 //
 // 本轮（观感品质改造）换了三件事：
 //  1. UI 不再是"圆角矩形 + 纯色"：面板/按钮/材料槽/进度条都走**美术底板**
-//     （bake_assets.py 烘出），九宫格由 PowderPaint 自己切（引擎没有
-//     border-image）。
+//     （bake_assets.py 烘出），九宫格由公共包的 CKitSlice.NineSlice 切
+//     （引擎没有 border-image）。
 //  2. 颜色全部收进 PowderPalette（视图层不许散落裸色值）。
 //  3. 画面有细节了：火苗两帧 + 每格抖动、水有两帧波光、烟向上渐隐、
 //     放置/擦除有短促涟漪反馈。
@@ -156,11 +156,11 @@ public class PowderView {
     // ----- 文本原语 -------------------------------------------------------
 
     public void Text(Canvas c, string text, int x, int y, int size, int color) {
-        PowderPaint.TextShadow(c, text, x, y, size, color);
+        CText.DrawShadowPx(c, text, x, y, size, color);
     }
 
     public void TextCentered(Canvas c, string text, int cx, int y, int size, int color) {
-        PowderPaint.TextCenteredShadow(c, text, cx, y, size, color);
+        CText.DrawCenteredShadowPx(c, text, cx, y, size, color);
     }
 
     // ----- 伪随机抖动 -----------------------------------------------------
@@ -345,7 +345,7 @@ public class PowderView {
     public void DrawTopBar(Canvas c, PowderLevel lv) {
         int h = PowderView.GridY - 4;
         if (this.panelPath != "") {
-            PowderPaint.NineSlice(c, this.panelPath, 0, 0, PowderView.DesignW, h,
+            CKitSlice.NineSlice(c, this.panelPath, 0, 0, PowderView.DesignW, h,
                 PowderView.BorderPanel);
         } else {
             CDraw.FillRect(c, 0, 0, PowderView.DesignW, h, PowderPalette.PanelBgSoft);
@@ -387,7 +387,7 @@ public class PowderView {
     // 通用面板底板（九宫格；缺贴图时退回圆角纯色）。
     void DrawPanel(Canvas c, int x, int y, int w, int h) {
         if (this.panelPath != "") {
-            PowderPaint.NineSlice(c, this.panelPath, x, y, w, h, PowderView.BorderPanel);
+            CKitSlice.NineSlice(c, this.panelPath, x, y, w, h, PowderView.BorderPanel);
             return;
         }
         this.FillRound(c, x, y, w, h, 8, PowderPalette.PanelBg);
@@ -398,7 +398,7 @@ public class PowderView {
     void DrawProgress(Canvas c, int x, int y, int w, int prog) {
         int h = 12;
         if (this.railPath != "") {
-            PowderPaint.NineSlice(c, this.railPath, x, y, w, h, PowderView.BorderRail);
+            CKitSlice.NineSlice(c, this.railPath, x, y, w, h, PowderView.BorderRail);
         } else {
             this.FillRound(c, x, y, w, h, 3, PowderPalette.RailBg);
         }
@@ -426,7 +426,7 @@ public class PowderView {
     public void DrawToolPanel(Canvas c, PowderTools tools, int tick) {
         int y = PowderView.PanelY;
         if (this.stripPath != "") {
-            PowderPaint.NineSlice(c, this.stripPath, 0, y, PowderView.DesignW,
+            CKitSlice.NineSlice(c, this.stripPath, 0, y, PowderView.DesignW,
                 PowderView.PanelH, PowderView.BorderStrip);
         } else {
             CDraw.FillRect(c, 0, y, PowderView.DesignW, PowderView.PanelH,
@@ -486,7 +486,7 @@ public class PowderView {
     void DrawSlot(Canvas c, int x, int y, int w, int h, bool on) {
         string tex = on ? this.slotOnPath : this.slotPath;
         if (tex != "") {
-            PowderPaint.NineSlice(c, tex, x, y, w, h, PowderView.BorderSlot);
+            CKitSlice.NineSlice(c, tex, x, y, w, h, PowderView.BorderSlot);
             return;
         }
         this.FillRound(c, x, y, w, h, 6,
@@ -508,7 +508,7 @@ public class PowderView {
         int text = b.kind == 1 ? PowderPalette.TextInverse : PowderPalette.TextPrimary;
         if (!b.enabled) { text = PowderPalette.TextTertiary; }
         if (tex != "") {
-            PowderPaint.NineSlice(c, tex, b.x, b.y, b.w, b.h, PowderView.BorderPlate);
+            CKitSlice.NineSlice(c, tex, b.x, b.y, b.w, b.h, PowderView.BorderPlate);
         } else {
             int body = b.kind == 1 ? PowderPalette.Ember : PowderPalette.PanelBg;
             if (hover) {
@@ -522,7 +522,7 @@ public class PowderView {
         int ty = b.y + (b.h - 20) / 2;
         if (b.kind == 1 && b.enabled) {
             // 强调按钮：橙底深字，不要投影（深字压深影会糊）。
-            int tw = PowderPaint.MeasureLogical(b.label, 19);
+            int tw = CText.WidthPx(b.label, 19);
             c.DrawText(CDraw.MapX(b.x + (b.w - tw) / 2), CDraw.MapY(ty), b.label,
                 text, CDraw.MapW(19));
         } else {
@@ -541,7 +541,7 @@ public class PowderView {
             CDraw.FillRect(c, 0, 0, PowderView.DesignW, PowderView.DesignH,
                 PowderPalette.Overlay);
         }
-        PowderPaint.TextOutlined(c, "粉 末 工 坊", PowderView.DesignW / 2, 96, 54,
+        CText.DrawCenteredOutlinedPx(c, "粉 末 工 坊", PowderView.DesignW / 2, 96, 54,
             PowderPalette.EmberText, PowderPalette.BenchDeep);
         this.TextCentered(c, "POWDER · 格子沙盒元素模拟", PowderView.DesignW / 2, 176, 17,
             PowderPalette.TextSecondary);
@@ -568,7 +568,7 @@ public class PowderView {
         int px = PowderView.DesignW / 2 - 240;
         int py = PowderView.DesignH / 2 - 130;
         this.DrawPanel(c, px, py, 480, 240);
-        PowderPaint.TextOutlined(c, title, px + 240, py + 34, 34,
+        CText.DrawCenteredOutlinedPx(c, title, px + 240, py + 34, 34,
             PowderPalette.Success, PowderPalette.BenchDeep);
         this.TextCentered(c, sub, px + 240, py + 92, 17, PowderPalette.TextPrimary);
     }
@@ -584,7 +584,7 @@ public class PowderView {
             CDraw.FillRect(c, 0, 0, PowderView.DesignW, PowderView.DesignH,
                 PowderPalette.Overlay);
         }
-        PowderPaint.TextOutlined(c, "全部通关 · 工坊交付", PowderView.DesignW / 2, 70, 40,
+        CText.DrawCenteredOutlinedPx(c, "全部通关 · 工坊交付", PowderView.DesignW / 2, 70, 40,
             PowderPalette.EmberText, PowderPalette.BenchDeep);
         int px = PowderView.DesignW / 2 - 300;
         int py = 140;
@@ -615,7 +615,7 @@ public class PowderView {
         int px = PowderView.DesignW / 2 - 240;
         int py = PowderView.DesignH / 2 - 120;
         this.DrawPanel(c, px, py, 480, 220);
-        PowderPaint.TextOutlined(c, "工坊停工", px + 240, py + 34, 34,
+        CText.DrawCenteredOutlinedPx(c, "工坊停工", px + 240, py + 34, 34,
             PowderPalette.Danger, PowderPalette.BenchDeep);
         this.TextCentered(c, reason, px + 240, py + 92, 18, PowderPalette.DangerSoft);
         this.TextCentered(c, sub, px + 240, py + 124, 15, PowderPalette.TextTertiary);
