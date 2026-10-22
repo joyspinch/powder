@@ -95,10 +95,10 @@
 
 ```powershell
 # 用干净的包 worktree 编译（公共包在它的 packages/ 下）
-pwsh -File client/tools/build.ps1 -PackageProject D:/project/zan-lang
+pwsh -File client/tools/build.ps1 -PackageProject "$env:ZAN_HOME"
 
 # 或者指向 zan-lang 仓库本体
-$env:ZAN_HOME = 'D:/project/zan-lang'
+$env:ZAN_HOME = 'D:/path/to/zan-lang'
 pwsh -File client/tools/build.ps1
 ```
 
@@ -122,7 +122,7 @@ python client/tools/bake_assets.py
 ## 测试
 
 ```powershell
-pwsh -File client/tools/test.ps1 -PackageProject D:/project/zan-lang
+pwsh -File client/tools/test.ps1 -PackageProject "$env:ZAN_HOME"
 ```
 
 三段全绿才算过：
@@ -152,7 +152,7 @@ powder_SMOKE_OK                # 无头冒烟跑满帧自行退出
 
 ```powershell
 $env:POWDER_DEMO = '1'
-python D:/project/zan-lang/scripts/shot_window.py `
+python "$env:ZAN_HOME/scripts/shot_window.py" `
     build/powder/Powder.exe build/powder/shot.png 5 build/powder
 ```
 
