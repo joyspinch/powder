@@ -454,8 +454,14 @@ public class PowderTest {
         // 皮肤包必须与 exe 同级：Gui.Styling.Skin.Roots 查的是 exe/skins/。
         Ok(File.Exists(Assets.ExeDir() + "/skins/powder/skin.css"),
             "皮肤包与 exe 同级（UseSkin 能找到）");
-        Ok(File.Exists(Assets.ExeDir() + "/skins/base.css"),
-            "控件基线 base.css 与 exe 同级");
+        // 控件基线 base.css 由编译器内嵌（zanc 自动烤 Gui/skins 基线），
+        // 磁盘上**不该**再放一份：磁盘那份会盖住 exe 内嵌的新基线，"内嵌
+        // 兜底到底生效没有"就永远测不出来。
+        // （注意：**测试程序**自己不引用 Gui，编译器的自动内嵌对它不触发，
+        // 所以这里只能钉"磁盘上没有"；内嵌那份由游戏 exe 承担，
+        // 机制见 zan-lang 的 conformance 用例 game_cdraw_blit_src。）
+        Ok(!File.Exists(Assets.ExeDir() + "/skins/base.css"),
+            "磁盘上没有手工拷的 base.css");
         PowderView view = new PowderView();
         view.LoadAssets();
         Ok(view.panelPath != "" && view.platePath != "" && view.railPath != "",
