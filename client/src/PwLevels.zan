@@ -1,0 +1,372 @@
+using System;
+using System.Collections.Generic;
+
+// 目标：0 注满 1 烧尽 2 清空 3 保住 4 坚持 5 点灯 6 禁区（超过 need 即失败） 7 限时（超过 need 秒失败）
+public class Goal {
+    public int kind; public int mat; public int x; public int y; public int w; public int h; public int need;
+    public string text;
+    public int have;
+    public bool ok;
+    public Goal(int kind, int mat, int x, int y, int w, int h, int need, string text) {
+        this.kind = kind; this.mat = mat; this.x = x; this.y = y; this.w = w; this.h = h; this.need = need; this.text = text;
+    }
+    public bool Constraint() { return this.kind == 3 || this.kind == 6 || this.kind == 7; }
+}
+
+public class Tool {
+    public int mat; public int budget;   // budget < 0 = 不限
+    public Tool(int m, int b) { this.mat = m; this.budget = b; }
+}
+
+public class Level {
+    public string name;
+    public string brief;
+    public string tip;
+    public List<int> shapes;     // kind,x,y,w,h 五元组（kind = 材料；100 = 燃烧木）
+    public List<Goal> goals;
+    public List<Tool> tools;
+    public List<int> zones;      // 可绘制区域 x,y,w,h
+    public int[] solution;       // 参考解：mat,x,y,r,frames,wait
+    public double s3 = 0.55;
+    public double s2 = 0.8;
+    public int par3;             // 三星用量上限（由求解器标定，见 PwPars）
+    public int par2;
+    public bool sandbox;
+    public int chapter;
+    public int index;
+    public string newMat = "";   // 本关新引入的材料/反应（简报里高亮）
+
+    public Level(string n, string b, string tip) {
+        this.name = n; this.brief = b; this.tip = tip;
+        this.shapes = new List<int>(); this.goals = new List<Goal>(); this.tools = new List<Tool>(); this.zones = new List<int>();
+        this.solution = new int[0];
+    }
+    public Level R(int m, int x, int y, int w, int h) { this.shapes.Add(m); this.shapes.Add(x); this.shapes.Add(y); this.shapes.Add(w); this.shapes.Add(h); return this; }
+    public Level Zone(int x, int y, int w, int h) { this.zones.Add(x); this.zones.Add(y); this.zones.Add(w); this.zones.Add(h); return this; }
+    public Level T(int m, int b) { this.tools.Add(new Tool(m, b)); return this; }
+    public Level Gl(Goal g) { this.goals.Add(g); return this; }
+    public Level Floor() { return this.R(M.Stone, 0, 84, Sim.W, 4); }
+    public Level New(string s) { this.newMat = s; return this; }
+    // 石杯：左右壁 + 地面（底在 84 行）
+    public Level Cup(int x, int top, int w) { return this.R(M.Stone, x, top, 3, 84 - top).R(M.Stone, x + w - 3, top, 3, 84 - top); }
+
+    // 斜坡（粗 3 格的石线）
+    public Level Ramp(int x0, int y0, int x1, int y1) {
+        for (int x = x0; x <= x1; x = x + 1) {
+            int y = y0 + (y1 - y0) * (x - x0) / (x1 - x0);
+            this.R(M.Stone, x, y, 1, 3);
+        }
+        return this;
+    }
+
+    public bool CanPaint(int x, int y) {
+        for (int i = 0; i + 3 < this.zones.Count; i = i + 4) {
+            if (x >= this.zones[i] && x < this.zones[i] + this.zones[i + 2] && y >= this.zones[i + 1] && y < this.zones[i + 1] + this.zones[i + 3]) { return true; }
+        }
+        return false;
+    }
+
+    public void Build(Sim s) {
+        for (int i = 0; i + 4 < this.shapes.Count; i = i + 5) {
+            int m = this.shapes[i];
+            for (int y = this.shapes[i + 2]; y < this.shapes[i + 2] + this.shapes[i + 4]; y = y + 1) {
+                for (int x = this.shapes[i + 1]; x < this.shapes[i + 1] + this.shapes[i + 3]; x = x + 1) {
+                    if (m >= 100) {
+                        s.Put(x, y, M.Fire, true);
+                        if (x >= 0 && x < Sim.W && y >= 0 && y < Sim.H) { s.flag[y * Sim.W + x] = 3; s.life[y * Sim.W + x] = 120 + s.rng.Range(60); }
+                    } else { s.Put(x, y, m, m != M.Water && m != M.Lava && m != M.Oil && m != M.Acid); }
+                }
+            }
+        }
+    }
+
+    public static string[] ChapterNames() { return new string[] { "沙与水", "火与木", "冰与盐", "火药与砖", "酸蚀", "熔岩与金属", "生长" }; }
+    public static string[] ChapterDesc() { return new string[] { "倒、堆、流：认识最基本的两种材料", "点火、引火、救火", "融冰取水，撒盐化冰", "爆破与连锁反应", "能溶解软材料的酸液", "高温、导热与点灯", "种子、藤蔓与大合流" }; }
+    public static int[] ChapterStars() { return new int[] { 0, 8, 18, 30, 42, 54, 66 }; }
+
+    public static List<Level> All() {
+        List<Level> l = new List<Level>();
+        Level a;
+        // ===== 第 1 章 沙与水 =====
+        a = new Level("沙漏入杯", "把沙子倒进石杯，装满 300 格。", "按住左键在发光的区域里倒沙，沙会自己落下去。");
+        a.Floor().R(M.Stone, 58, 56, 3, 28).R(M.Stone, 89, 56, 3, 28).Zone(40, 4, 70, 30).T(M.Sand, 910)
+         .Gl(new Goal(0, M.Sand, 61, 56, 28, 28, 300, "石杯里的沙"));
+        a.solution = new int[] { M.Sand, 75, 12, 3, 48, 400 };
+        l.Add(a);
+        a = new Level("双杯", "左杯装沙、右杯装水，各装满 150 格。", "按数字键或点工具栏切换材料。笔刷越大倒得越快，但也更容易洒。");
+        a.Floor().Cup(20, 60, 34).Cup(96, 60, 34).Zone(14, 6, 46, 30).Zone(90, 6, 46, 30).T(M.Sand, 520).T(M.Water, 520)
+         .Gl(new Goal(0, M.Sand, 23, 60, 28, 24, 150, "左杯的沙")).Gl(new Goal(0, M.Water, 99, 60, 28, 24, 150, "右杯的水"));
+        a.solution = new int[] { M.Sand, 37, 14, 3, 26, 0, M.Water, 113, 14, 3, 26, 700 };
+        l.Add(a);
+        a = new Level("引水入渠", "只能在左上角放水。让水顺着石坡流进右边的水池。", "水会顺着坡往低处流；倒得太猛会溢出坡外。");
+        a.Floor().Ramp(0, 32, 104, 60).R(M.Stone, 100, 63, 3, 21).Zone(2, 4, 40, 24).T(M.Water, 1170)
+         .Gl(new Goal(0, M.Water, 103, 50, 47, 34, 400, "水池里的水"));
+        a.solution = new int[] { M.Water, 20, 14, 3, 75, 900 };
+        l.Add(a);
+        a = new Level("堵漏", "水池底下有个漏洞，水会漏进下面的地窖。先堵洞，再灌水。", "沙子会穿过漏洞落下堆起来，堆满了洞就堵上了。顺序很重要！");
+        a.Floor().R(M.Stone, 60, 46, 3, 27).R(M.Stone, 110, 46, 3, 27).R(M.Stone, 60, 70, 23, 3).R(M.Stone, 88, 70, 25, 3)
+         .Zone(60, 8, 53, 30).T(M.Sand, 390).T(M.Water, 780).Gl(new Goal(0, M.Water, 63, 46, 47, 24, 250, "水池里的水"));
+        a.solution = new int[] { M.Sand, 85, 15, 2, 40, 300, M.Water, 85, 15, 3, 52, 900 };
+        l.Add(a);
+        a = new Level("之字水道", "水要拐两道弯才能流进左下角的水池。", "只能在左上角倒水。观察水往哪边流，别倒在坡的外面。");
+        a.Floor().Ramp(30, 20, 130, 36).Ramp(20, 62, 140, 46).R(M.Stone, 40, 66, 3, 18)
+         .Zone(34, 4, 30, 14).T(M.Water, 1040).Gl(new Goal(0, M.Water, 0, 66, 40, 18, 250, "左下水池"));
+        a.solution = new int[] { M.Water, 48, 10, 3, 60, 1200 };
+        l.Add(a);
+        a = new Level("沙底水面", "同一个杯子：下面铺沙，上面盛水。", "沙比水重，会沉到水底。先倒哪个都行，但量要够。");
+        a.Floor().Cup(50, 40, 50).Zone(45, 4, 60, 30).T(M.Sand, 780).T(M.Water, 780)
+         .Gl(new Goal(0, M.Sand, 53, 40, 44, 44, 300, "杯里的沙")).Gl(new Goal(0, M.Water, 53, 40, 44, 44, 250, "杯里的水"));
+        a.solution = new int[] { M.Sand, 75, 15, 3, 48, 200, M.Water, 75, 15, 3, 48, 900 };
+        l.Add(a);
+
+        // ===== 第 2 章 火与木 =====
+        a = new Level("火烧连营", "点燃木桥，让火一路烧掉右边的木栅栏。", "火往上窜，从木头下方点火烧得最快；从上面点，火很难往下烧。");
+        a.Floor().R(M.Stone, 20, 64, 4, 20).R(M.Stone, 60, 64, 4, 20).R(M.Stone, 98, 64, 4, 20)
+         .R(M.Wood, 14, 60, 100, 4).R(M.Wood, 110, 40, 3, 44).R(M.Wood, 117, 40, 3, 44).R(M.Wood, 124, 40, 3, 44).R(M.Wood, 110, 48, 17, 2).R(M.Wood, 110, 72, 17, 2)
+         .Zone(4, 30, 30, 54).T(M.Fire, 100).Gl(new Goal(1, M.Wood, 10, 36, 125, 48, 3, "烧尽木桥与栅栏"));
+        a.solution = new int[] { M.Fire, 12, 70, 2, 12, 6000 };
+        l.Add(a);
+        a = new Level("油路引火", "木箱离得太远，火够不着。先铺一条油路，再点火。", "油会在地面铺开；油层太薄会断火，多倒一些。");
+        a.Floor().R(M.Wood, 94, 70, 12, 14).R(M.Stone, 108, 78, 3, 6).Zone(2, 40, 40, 44).T(M.Oil, 650).T(M.Fire, 40)
+         .Gl(new Goal(1, M.Wood, 90, 60, 20, 24, 3, "烧掉木箱"));
+        a.solution = new int[] { M.Oil, 20, 60, 3, 55, 400, M.Fire, 12, 78, 2, 6, 2400 };
+        // a.s3 = 0.65;
+        l.Add(a);
+        a = new Level("只烧左边", "烧掉左边的木箱，但右边的木箱至少保住九成。两箱之间有木栈道相连。", "先用水把栈道中间浇透，火就过不去了。").New("水截断火势");
+        a.Floor().R(M.Wood, 30, 70, 14, 14).R(M.Wood, 100, 70, 14, 14).R(M.Wood, 44, 82, 56, 2)
+         .Zone(4, 40, 26, 44).Zone(60, 40, 30, 40).T(M.Fire, 30).T(M.Water, 390)
+         .Gl(new Goal(1, M.Wood, 26, 60, 18, 24, 8, "烧掉左箱")).Gl(new Goal(3, M.Wood, 100, 70, 14, 14, 176, "右箱 ≥ 90%"));
+        a.solution = new int[] { M.Water, 86, 60, 3, 25, 150, M.Fire, 28, 80, 1, 6, 3000 };
+        l.Add(a);
+        a = new Level("油浮于水", "木箱立在水中的石墩上，一块木板浮在水面连着它。让火从水面上烧过去。", "油比水轻，会浮在水面上铺开。油层够厚火才不会被水浇灭。").New("油浮在水面");
+        a.Floor().R(M.Stone, 17, 60, 3, 24).R(M.Stone, 130, 60, 3, 24).R(M.Water, 20, 70, 110, 14).R(M.Stone, 95, 70, 10, 14).R(M.Wood, 95, 62, 10, 8).R(M.Wood, 70, 69, 25, 1)
+         .Zone(22, 30, 30, 38).T(M.Oil, 650).T(M.Fire, 30).Gl(new Goal(1, M.Wood, 90, 55, 20, 15, 6, "烧掉木箱"));
+        a.solution = new int[] { M.Oil, 35, 50, 3, 45, 500, M.Fire, 30, 64, 2, 6, 2400 };
+        l.Add(a);
+        a = new Level("守住粮仓", "炉火正沿着木梁烧向粮仓。坚持 30 秒，粮仓至少保住八成五。", "用水浇在木梁上能截断火势；沙子能压灭表面的火。");
+        a.Floor().R(M.Torch, 46, 81, 4, 3).R(M.Wood, 50, 82, 54, 2).R(M.Wood, 104, 60, 30, 24).R(M.Stone, 102, 56, 34, 4)
+         .Zone(52, 30, 50, 48).T(M.Water, 520).T(M.Sand, 520)
+         .Gl(new Goal(4, 0, 0, 0, 0, 0, 30, "坚持 30 秒")).Gl(new Goal(3, M.Wood, 104, 60, 30, 24, 612, "粮仓木料 ≥ 85%"));
+        a.solution = new int[] { M.Water, 75, 70, 3, 40, 2000 };
+        l.Add(a);
+        a = new Level("仓库救火", "仓库着火了！扑灭所有火焰，并保住至少一半的木料。", "从上方大量浇水；沙子能盖住火头。动作要快。");
+        a.Floor().R(M.Wood, 55, 56, 40, 28).R(100, 58, 56, 6, 3).R(100, 84, 56, 6, 3)
+         .Zone(10, 4, 130, 26).T(M.Water, 910).T(M.Sand, 390)
+         .Gl(new Goal(2, M.Fire, 45, 30, 60, 54, 0, "扑灭全部火焰")).Gl(new Goal(3, M.Wood, 55, 56, 40, 28, 540, "木料 ≥ 50%"));
+        a.solution = new int[] { M.Water, 60, 12, 3, 28, 0, M.Water, 86, 12, 3, 28, 0, M.Water, 74, 12, 3, 26, 2000 };
+        // a.s3 = 0.58;
+        l.Add(a);
+
+        // ===== 第 3 章 冰与盐 =====
+        a = new Level("冰封水闸", "水库底部被冰堵住了。融开冰塞，把下面的水箱装满。", "火焰上窜碰到冰就会融化。冰融成的水会浇灭火，要连续点几次。");
+        a.Floor().R(M.Stone, 44, 8, 3, 34).R(M.Stone, 104, 8, 3, 34).R(M.Stone, 44, 40, 28, 3).R(M.Stone, 79, 40, 28, 3).R(M.Ice, 72, 40, 7, 2)
+         .R(M.Water, 47, 10, 57, 30).R(M.Stone, 60, 62, 3, 22).R(M.Stone, 88, 62, 3, 22)
+         .Zone(58, 44, 42, 15).T(M.Fire, 100).Gl(new Goal(0, M.Water, 63, 62, 25, 22, 300, "水箱里的水"));
+        a.solution = new int[] { M.Fire, 75, 47, 2, 4, 200, M.Fire, 75, 47, 2, 4, 200, M.Fire, 75, 47, 2, 4, 200, M.Fire, 75, 47, 2, 4, 1500 };
+        // a.s3 = 0.6;
+        l.Add(a);
+        a = new Level("融冰取水", "杯里冻着一大块冰。用火融出至少 30 格水。", "冰块两侧的缝隙里点火最有效：火往上窜，会舔着冰面烧上去。").New("火融冰");
+        a.Floor().Cup(50, 50, 50).R(M.Ice, 58, 61, 34, 23).Zone(53, 40, 44, 44).T(M.Fire, 200)
+         .Gl(new Goal(0, M.Water, 53, 50, 44, 34, 30, "杯里的水"));
+        a.solution = new int[] { M.Fire, 55, 80, 1, 6, 0, M.Fire, 94, 80, 1, 6, 150, M.Fire, 55, 75, 1, 6, 0, M.Fire, 94, 75, 1, 6, 150, M.Fire, 55, 68, 1, 6, 0, M.Fire, 94, 68, 1, 6, 150, M.Fire, 75, 58, 2, 6, 150, M.Fire, 75, 58, 2, 6, 2400 };
+        l.Add(a);
+        a = new Level("沙压炉芯", "两个炉芯在烤冰雕的手臂。坚持 40 秒，冰雕至少保住 86%。", "沙子盖在炉芯上，火就喷不出来了。").New("沙闷熄火");
+        a.Floor().R(M.Stone, 48, 78, 4, 6).R(M.Stone, 88, 78, 4, 6).R(M.Torch, 48, 76, 4, 2).R(M.Torch, 88, 76, 4, 2).R(M.Ice, 64, 56, 14, 28).R(M.Ice, 46, 67, 18, 3).R(M.Ice, 78, 67, 16, 3)
+         .Zone(30, 20, 80, 55).T(M.Sand, 390).T(M.Water, 260)
+         .Gl(new Goal(4, 0, 0, 0, 0, 0, 40, "坚持 40 秒")).Gl(new Goal(3, M.Ice, 44, 56, 52, 28, 425, "冰雕 ≥ 86%"));
+        a.solution = new int[] { M.Sand, 50, 73, 2, 30, 0, M.Sand, 90, 73, 2, 30, 2700 };
+        l.Add(a);
+        a = new Level("两道冰闸", "水要先后穿过两道冰闸，才能流进最下面的水箱。", "两个冰塞都要融开。第二道冰闸可以先烧，也可以等水来了再烧。");
+        a.Floor().R(M.Stone, 30, 4, 3, 22).R(M.Stone, 80, 4, 3, 22).R(M.Stone, 30, 24, 22, 3).R(M.Stone, 59, 24, 24, 3).R(M.Ice, 52, 24, 7, 2).R(M.Water, 33, 5, 47, 19)
+         .R(M.Stone, 40, 40, 3, 17).R(M.Stone, 110, 40, 3, 17).R(M.Stone, 40, 54, 48, 3).R(M.Stone, 95, 54, 18, 3).R(M.Ice, 88, 54, 7, 2)
+         .Cup(80, 66, 48).Zone(34, 28, 40, 11).Zone(78, 57, 30, 8).T(M.Fire, 130).Gl(new Goal(0, M.Water, 83, 66, 42, 18, 250, "水箱里的水"));
+        a.solution = new int[] { M.Fire, 55, 31, 2, 4, 200, M.Fire, 55, 31, 2, 4, 200, M.Fire, 55, 31, 2, 4, 200, M.Fire, 91, 61, 2, 4, 200, M.Fire, 91, 61, 2, 4, 200, M.Fire, 91, 61, 2, 4, 1800 };
+        l.Add(a);
+        a = new Level("冰火两重", "既要融开冰闸装满水箱，也要烧掉右边的木箱。火只有一点点。", "火苗一窜就走了；先在木箱脚下倒点油，油火能一直贴着木头烧。").New("");
+        a.Floor().R(M.Stone, 44, 8, 3, 34).R(M.Stone, 104, 8, 3, 34).R(M.Stone, 44, 40, 28, 3).R(M.Stone, 79, 40, 28, 3).R(M.Ice, 72, 40, 7, 2)
+         .R(M.Water, 47, 10, 57, 30).Cup(60, 62, 31).R(M.Stone, 104, 60, 3, 24).R(M.Wood, 112, 70, 12, 14)
+         .Zone(58, 44, 42, 15).Zone(124, 60, 20, 24).T(M.Fire, 60).T(M.Oil, 100)
+         .Gl(new Goal(0, M.Water, 63, 62, 25, 22, 250, "水箱")).Gl(new Goal(1, M.Wood, 108, 60, 20, 24, 3, "烧掉木箱"));
+        a.solution = new int[] { M.Fire, 75, 47, 2, 3, 200, M.Fire, 75, 47, 2, 3, 200, M.Fire, 75, 47, 2, 3, 200, M.Oil, 128, 76, 2, 14, 120, M.Fire, 126, 81, 1, 3, 200, M.Fire, 126, 81, 1, 3, 3000 };
+        l.Add(a);
+        a = new Level("撒盐化冰", "这次没有火。盐会沉过水，把冰塞化开。", "盐碰到冰就会化冰；在水里待太久会溶掉，所以多撒一些。").New("盐化冰");
+        a.Floor().R(M.Stone, 44, 8, 3, 34).R(M.Stone, 104, 8, 3, 34).R(M.Stone, 44, 40, 28, 3).R(M.Stone, 79, 40, 28, 3).R(M.Ice, 72, 40, 7, 2)
+         .R(M.Water, 47, 14, 57, 26).Cup(60, 62, 31).Zone(47, 2, 57, 11).T(M.Salt, 160)
+         .Gl(new Goal(0, M.Water, 63, 62, 25, 22, 300, "水箱里的水"));
+        a.solution = new int[] { M.Salt, 75, 6, 2, 30, 2400 };
+        l.Add(a);
+
+        // ===== 第 4 章 火药与砖 =====
+        a = new Level("火药开路", "砖墙挡住了水库。用火药炸开它，让水流进右边的深池。", "火药碰到火就会爆炸，还会连锁。把火药堆在墙脚再点火。");
+        a.R(M.Stone, 0, 70, 96, 18).R(M.Brick, 40, 40, 6, 30).R(M.Water, 0, 42, 40, 28)
+         .Zone(46, 20, 40, 49).T(M.Powder, 160).T(M.Fire, 30).Gl(new Goal(0, M.Water, 96, 60, 54, 28, 350, "深池里的水"));
+        a.solution = new int[] { M.Powder, 48, 50, 2, 14, 240, M.Fire, 58, 67, 2, 4, 0, M.Fire, 55, 62, 2, 4, 1800 };
+        // a.s3 = 0.6;
+        l.Add(a);
+        a = new Level("定点爆破", "把这块砖墩炸干净。", "火药堆在砖上，再在火药旁边点火。爆炸会点燃周围的火药，形成连锁。").New("连锁爆炸");
+        a.Floor().R(M.Brick, 84, 70, 10, 14).Zone(60, 30, 50, 39).T(M.Powder, 290).T(M.Fire, 30)
+         .Gl(new Goal(2, M.Brick, 80, 60, 20, 24, 3, "清掉砖墩"));
+        a.solution = new int[] { M.Powder, 89, 45, 2, 44, 200, M.Fire, 89, 63, 2, 4, 0, M.Fire, 82, 68, 1, 3, 0, M.Fire, 96, 68, 1, 3, 1500 };
+        l.Add(a);
+        a = new Level("导火索", "地上的火药引线断了一截。接上它，点燃引线炸开砖墙放水。", "在缺口里补上火药，再到最左边点火。").New("火药引线");
+        a.Floor().R(M.Powder, 30, 82, 28, 2).R(M.Powder, 68, 82, 44, 2).R(M.Brick, 112, 60, 6, 24).R(M.Water, 118, 60, 31, 24).R(M.Stone, 118, 56, 32, 4)
+         .Zone(56, 60, 14, 22).Zone(28, 62, 10, 20).T(M.Powder, 70).T(M.Fire, 15)
+         .Gl(new Goal(0, M.Water, 0, 74, 56, 10, 100, "左边地面的水"));
+        a.solution = new int[] { M.Powder, 62, 72, 2, 12, 120, M.Fire, 31, 80, 1, 4, 2400 };
+        l.Add(a);
+        a = new Level("保护古迹", "炸开砖墙顶部放水，但旁边的木雕至少保住八成五。", "火药少放一点，爆炸半径就小。别让火苗溅到木雕上。").New("");
+        a.Floor().R(M.Brick, 70, 50, 6, 34).R(M.Water, 40, 50, 30, 34).R(M.Stone, 37, 50, 3, 34).R(M.Wood, 92, 64, 8, 20)
+         .Zone(60, 30, 26, 19).T(M.Powder, 80).T(M.Fire, 10)
+         .Gl(new Goal(0, M.Water, 76, 70, 74, 14, 120, "墙外地面的水")).Gl(new Goal(3, M.Wood, 92, 64, 8, 20, 136, "木雕 ≥ 85%"));
+        a.solution = new int[] { M.Powder, 73, 40, 1, 14, 160, M.Fire, 73, 47, 1, 3, 2400 };
+        l.Add(a);
+        a = new Level("双墙", "两道砖墙，一道比一道低。把水一路放进最右边的深坑。", "先炸哪道都行，但火药只够用一次大爆炸。").New("");
+        a.R(M.Stone, 0, 70, 120, 18).R(M.Brick, 40, 40, 6, 30).R(M.Water, 0, 42, 40, 28).R(M.Brick, 80, 52, 6, 18)
+         .Zone(46, 20, 30, 49).Zone(86, 30, 30, 39).T(M.Powder, 210).T(M.Fire, 40)
+         .Gl(new Goal(0, M.Water, 120, 60, 30, 28, 250, "深坑里的水"));
+        a.solution = new int[] { M.Powder, 88, 50, 2, 14, 200, M.Fire, 96, 67, 2, 4, 200, M.Powder, 48, 50, 2, 16, 240, M.Fire, 58, 67, 2, 4, 0, M.Fire, 55, 62, 2, 4, 2400 };
+        l.Add(a);
+        a = new Level("炸开冰闸", "冰塞太厚，火来不及融。在下面的石台上放火药炸开它。", "爆炸的边缘能震碎冰块。").New("爆炸碎冰");
+        a.Floor().R(M.Stone, 44, 8, 3, 34).R(M.Stone, 104, 8, 3, 34).R(M.Stone, 44, 40, 28, 5).R(M.Stone, 79, 40, 28, 5).R(M.Ice, 72, 40, 7, 5)
+         .R(M.Water, 47, 10, 57, 30).R(M.Stone, 68, 52, 15, 2).Cup(60, 62, 31).Zone(60, 46, 30, 6).T(M.Powder, 50).T(M.Fire, 10)
+         .Gl(new Goal(0, M.Water, 63, 62, 25, 22, 250, "水箱里的水"));
+        a.solution = new int[] { M.Powder, 75, 47, 2, 12, 100, M.Fire, 75, 48, 1, 2, 0, M.Fire, 69, 50, 1, 2, 0, M.Fire, 81, 50, 1, 2, 2400 };
+        l.Add(a);
+
+        // ===== 第 5 章 酸蚀 =====
+        a = new Level("初识酸液", "酸能溶掉砖、木、沙、冰……但溶不动石头。把砖柱溶干净。", "酸在溶解别的东西时自己也会被消耗。").New("酸溶解");
+        a.Floor().R(M.Brick, 70, 54, 10, 30).Zone(60, 20, 30, 30).T(M.Acid, 580)
+         .Gl(new Goal(2, M.Brick, 66, 50, 18, 34, 6, "溶掉砖柱"));
+        a.solution = new int[] { M.Acid, 75, 30, 2, 100, 2400 };
+        l.Add(a);
+        a = new Level("开闸放水", "水库出口被木塞堵住了。酸只能倒在外面的地上。", "酸会在地面铺开，碰到木塞底部就开始溶。").New("");
+        a.Floor().R(M.Stone, 97, 50, 3, 30).R(M.Wood, 97, 80, 3, 4).R(M.Stone, 146, 50, 4, 34).R(M.Water, 100, 52, 46, 32).R(M.Stone, 97, 47, 53, 3)
+         .Zone(60, 40, 34, 40).T(M.Acid, 210)
+         .Gl(new Goal(0, M.Water, 0, 70, 56, 14, 70, "左边低地的水"));
+        a.solution = new int[] { M.Acid, 92, 70, 2, 28, 2400 };
+        l.Add(a);
+        a = new Level("用水稀释", "溶开砖墙，但墙后的木箱至少保住八成。", "酸碰到水会被稀释成水。墙一破就赶紧浇水。").New("水稀释酸");
+        a.Floor().R(M.Brick, 60, 50, 4, 34).R(M.Wood, 80, 70, 14, 14)
+         .Zone(50, 20, 40, 28).T(M.Acid, 260).T(M.Water, 390)
+         .Gl(new Goal(2, M.Brick, 58, 46, 8, 38, 3, "溶开砖墙")).Gl(new Goal(3, M.Wood, 80, 70, 14, 14, 157, "木箱 ≥ 80%"));
+        a.solution = new int[] { M.Acid, 62, 30, 1, 70, 400, M.Water, 70, 30, 3, 40, 2400 };
+        l.Add(a);
+        a = new Level("酸液泄漏", "高台上的酸液漏下来了，正流向木雕！坚持 20 秒，木雕至少保住八成五。", "往酸液流经的路上浇水，酸会被稀释成水。").New("");
+        a.Floor().R(M.Stone, 0, 40, 40, 3).R(M.Acid, 0, 28, 36, 12).R(M.Wood, 100, 60, 16, 24)
+         .Zone(40, 10, 50, 40).T(M.Water, 650)
+         .Gl(new Goal(4, 0, 0, 0, 0, 0, 20, "坚持 20 秒")).Gl(new Goal(3, M.Wood, 100, 60, 16, 24, 326, "木雕 ≥ 85%"));
+        a.solution = new int[] { M.Water, 48, 30, 3, 70, 1500 };
+        l.Add(a);
+        a = new Level("油酸分层", "油罐底部的砖塞下面是收集槽。让酸穿过油层溶掉砖塞，把油放下来。", "酸比油重，会沉到油底下。").New("酸沉油底");
+        a.Floor().R(M.Stone, 50, 20, 3, 30).R(M.Stone, 97, 20, 3, 30).R(M.Stone, 50, 48, 22, 3).R(M.Stone, 78, 48, 22, 3).R(M.Brick, 72, 48, 6, 3)
+         .R(M.Oil, 53, 26, 44, 22).Cup(55, 60, 40).Zone(53, 6, 44, 18).T(M.Acid, 160)
+         .Gl(new Goal(0, M.Oil, 58, 60, 34, 24, 200, "槽里的油"));
+        a.solution = new int[] { M.Acid, 75, 14, 2, 25, 2400 };
+        l.Add(a);
+        a = new Level("酸火双修", "溶开右边油罐底的砖塞放油，再烧掉左边的木栅。", "两种材料各管一件事。").New("");
+        a.Floor().R(M.Wood, 20, 50, 3, 34).R(M.Wood, 27, 50, 3, 34).R(M.Wood, 20, 66, 10, 2)
+         .R(M.Stone, 90, 30, 3, 30).R(M.Stone, 130, 30, 3, 30).R(M.Stone, 90, 58, 18, 3).R(M.Stone, 114, 58, 19, 3).R(M.Brick, 108, 58, 6, 3).R(M.Oil, 93, 36, 37, 22)
+         .Cup(95, 70, 32).Zone(31, 60, 16, 24).Zone(93, 10, 37, 20).T(M.Acid, 130).T(M.Fire, 30)
+         .Gl(new Goal(1, M.Wood, 16, 44, 18, 40, 3, "烧掉木栅")).Gl(new Goal(0, M.Oil, 98, 70, 26, 14, 120, "杯里的油"));
+        a.solution = new int[] { M.Acid, 111, 16, 2, 25, 300, M.Fire, 32, 80, 2, 5, 4000 };
+        l.Add(a);
+
+        // ===== 第 6 章 熔岩与金属 =====
+        a = new Level("点亮灯塔", "灯在金属杆顶上。金属会导热：烧热杆底，热量会传上去。", "灯碰到火、熔岩或烧热的金属就会亮，亮了就不会灭。").New("金属导热 · 灯");
+        a.Floor().R(M.Lamp, 100, 30, 6, 6).R(M.Metal, 102, 36, 2, 48).Zone(80, 60, 40, 24).T(M.Fire, 40)
+         .Gl(new Goal(5, M.Lamp, 100, 30, 6, 6, 36, "点亮灯塔"));
+        a.solution = new int[] { M.Fire, 99, 80, 2, 5, 1500 };
+        l.Add(a);
+        a = new Level("熔岩引流", "把熔岩倒上石坡，让它流下去点亮坡底的灯。", "熔岩很黏，流得慢。别倒太快，它会堆起来。").New("熔岩");
+        a.Floor().Ramp(18, 46, 115, 74).R(M.Lamp, 120, 78, 6, 6).Zone(10, 26, 30, 18).T(M.Lava, 390)
+         .Gl(new Goal(5, M.Lamp, 120, 78, 6, 6, 36, "点亮灯"));
+        a.solution = new int[] { M.Lava, 24, 38, 2, 40, 2400 };
+        l.Add(a);
+        a = new Level("封住熔岩", "熔岩从高台流下来了！坚持 25 秒，木屋至少保住九成。", "水浇在熔岩上会凝成黑曜石，正好堵住去路。").New("熔岩 + 水 → 黑曜石");
+        a.Floor().R(M.Stone, 0, 50, 40, 3).R(M.Lava, 0, 32, 34, 18).R(M.Wood, 100, 64, 20, 20)
+         .Zone(40, 20, 50, 40).T(M.Water, 650)
+         .Gl(new Goal(4, 0, 0, 0, 0, 0, 25, "坚持 25 秒")).Gl(new Goal(3, M.Wood, 100, 64, 20, 20, 360, "木屋 ≥ 90%"));
+        a.solution = new int[] { M.Water, 46, 40, 3, 50, 1800 };
+        l.Add(a);
+        a = new Level("隔墙传热", "冰封在石箱里，火进不去。用穿墙的金属杆把热量送进去，融出 110 格水。", "金属杆的外端要一直烧着。").New("");
+        a.Floor().R(M.Stone, 70, 50, 3, 34).R(M.Stone, 100, 50, 3, 34).R(M.Stone, 70, 47, 33, 3).R(M.Ice, 73, 56, 27, 28)
+         .R(M.Metal, 56, 66, 40, 2).R(M.Metal, 56, 74, 40, 2).R(M.Metal, 84, 58, 2, 24).R(M.Metal, 56, 66, 2, 10).Zone(40, 56, 26, 28).T(M.Fire, 100)
+         .Gl(new Goal(0, M.Water, 73, 50, 27, 34, 110, "石箱里的水"));
+        a.solution = new int[] { M.Fire, 54, 71, 2, 6, 400, M.Fire, 54, 71, 2, 6, 400, M.Fire, 54, 71, 2, 6, 400, M.Fire, 54, 71, 2, 6, 2400 };
+        l.Add(a);
+        a = new Level("金属引信", "砖墙里埋着火药，一根金属杆通到外面。烧热金属，引爆火药放水。", "火药碰到烫的金属也会炸。").New("热金属引爆");
+        a.R(M.Stone, 0, 70, 100, 18).R(M.Brick, 40, 40, 6, 30).R(M.Powder, 41, 58, 4, 8).R(M.Water, 0, 42, 40, 28).R(M.Metal, 45, 62, 30, 2)
+         .Zone(66, 50, 20, 19).T(M.Fire, 30).Gl(new Goal(0, M.Water, 100, 60, 50, 28, 250, "深坑里的水"));
+        a.solution = new int[] { M.Fire, 74, 66, 2, 5, 2400 };
+        l.Add(a);
+        a = new Level("三盏灯", "把三盏灯全部点亮。", "左右两盏靠金属杆，中间那盏靠熔岩。").New("");
+        a.Floor().R(M.Lamp, 20, 30, 5, 5).R(M.Metal, 22, 35, 2, 49).R(M.Lamp, 70, 79, 5, 5).R(M.Lamp, 125, 36, 5, 5).R(M.Metal, 104, 40, 21, 2).R(M.Metal, 104, 42, 2, 42)
+         .Zone(10, 60, 110, 23).T(M.Fire, 50).T(M.Lava, 160)
+         .Gl(new Goal(5, M.Lamp, 20, 30, 5, 5, 25, "左灯")).Gl(new Goal(5, M.Lamp, 70, 79, 5, 5, 25, "中灯")).Gl(new Goal(5, M.Lamp, 125, 36, 5, 5, 25, "右灯"));
+        a.solution = new int[] { M.Fire, 19, 80, 2, 4, 0, M.Fire, 101, 80, 2, 4, 0, M.Lava, 66, 72, 2, 10, 2400 };
+        l.Add(a);
+
+        // ===== 第 7 章 生长 =====
+        a = new Level("藤蔓搭桥", "藤蔓只会顺着水生长。给石槽灌水，让藤蔓长到右端。", "藤蔓会一点点吃掉水。水要连成片，藤蔓才过得去。");
+        a.Floor().R(M.Stone, 16, 64, 110, 3).R(M.Stone, 16, 54, 3, 10).R(M.Stone, 123, 54, 3, 10).R(M.Plant, 19, 61, 3, 3)
+         .Zone(16, 20, 110, 30).T(M.Water, 1040).Gl(new Goal(0, M.Plant, 104, 54, 19, 10, 40, "右端的藤蔓"));
+        a.solution = new int[] { M.Water, 30, 30, 3, 17, 0, M.Water, 60, 30, 3, 17, 0, M.Water, 90, 30, 3, 17, 0, M.Water, 112, 30, 3, 17, 3000 };
+        // a.s3 = 0.62;
+        l.Add(a);
+        a = new Level("种瓜", "把种子撒在沙床上，浇水让它发芽，长到上面的框里。", "种子要落在沙上、碰到水才会发芽，然后一直往上长。").New("种子发芽");
+        a.Floor().R(M.Stone, 37, 70, 3, 14).R(M.Stone, 83, 70, 3, 14).R(M.Sand, 40, 78, 43, 6).Zone(30, 50, 66, 18).T(M.Seed, 50).T(M.Water, 260)
+         .Gl(new Goal(0, M.Plant, 45, 30, 33, 18, 15, "框里的藤蔓"));
+        a.solution = new int[] { M.Seed, 60, 60, 2, 6, 60, M.Water, 60, 60, 3, 20, 3000 };
+        l.Add(a);
+        a = new Level("藤蔓点灯", "让藤蔓长到灯下，再从根部点火：火会顺着藤蔓烧上去点亮灯。", "火往上烧得最快。").New("顺藤点火");
+        a.Floor().R(M.Stone, 37, 70, 3, 14).R(M.Stone, 83, 70, 3, 14).R(M.Sand, 40, 78, 43, 6).R(M.Lamp, 56, 30, 10, 4)
+         .Zone(30, 52, 66, 16).T(M.Seed, 40).T(M.Water, 260).T(M.Fire, 15)
+         .Gl(new Goal(5, M.Lamp, 56, 30, 10, 4, 40, "点亮灯"));
+        a.solution = new int[] { M.Seed, 61, 60, 2, 6, 60, M.Water, 61, 60, 3, 20, 1500, M.Fire, 61, 66, 2, 4, 2400 };
+        l.Add(a);
+        a = new Level("冰下种子", "沙床上方冻着冰。撒盐化冰，冰水落下浇灌种子。", "盐会化冰，水会让种子发芽。").New("");
+        a.Floor().R(M.Stone, 37, 70, 3, 14).R(M.Stone, 83, 70, 3, 14).R(M.Sand, 40, 78, 43, 6).R(M.Ice, 40, 48, 43, 5).R(M.Stone, 36, 46, 3, 7).R(M.Stone, 83, 46, 3, 7)
+         .Zone(40, 54, 43, 10).Zone(40, 20, 43, 24).T(M.Seed, 50).T(M.Salt, 180)
+         .Gl(new Goal(0, M.Plant, 40, 20, 43, 26, 10, "冰面以上的藤蔓"));
+        a.solution = new int[] { M.Seed, 52, 60, 2, 3, 0, M.Seed, 62, 60, 2, 3, 0, M.Seed, 72, 60, 2, 3, 60, M.Salt, 52, 30, 2, 10, 0, M.Salt, 62, 30, 2, 10, 0, M.Salt, 72, 30, 2, 10, 4000 };
+        l.Add(a);
+        a = new Level("三路合流", "同时完成三件事：沙杯装满、木栅烧光、水池注满。", "沙和水从顶部投放；火只能放在栅栏右侧的地面上。往栅栏缝里灌点油，火会烧得更快。");
+        a.Floor().R(M.Stone, 6, 60, 3, 24).R(M.Stone, 34, 60, 3, 24)
+         .R(M.Wood, 64, 48, 3, 36).R(M.Wood, 70, 48, 3, 36).R(M.Wood, 76, 48, 3, 36).R(M.Wood, 64, 74, 15, 2).R(M.Stone, 56, 30, 30, 3)
+         .R(M.Stone, 108, 58, 3, 26).R(M.Stone, 144, 58, 3, 26)
+         .Zone(0, 4, 150, 22).Zone(79, 62, 22, 22).T(M.Sand, 580).T(M.Water, 780).T(M.Fire, 50).T(M.Oil, 200)
+         .Gl(new Goal(0, M.Sand, 9, 60, 25, 24, 200, "沙杯")).Gl(new Goal(1, M.Wood, 60, 40, 22, 44, 3, "烧掉木栅")).Gl(new Goal(0, M.Water, 111, 58, 33, 26, 300, "水池"));
+        a.solution = new int[] { M.Sand, 21, 10, 3, 32, 0, M.Water, 127, 10, 3, 52, 0, M.Oil, 70, 10, 2, 25, 200, M.Fire, 81, 80, 2, 6, 6000 };
+        l.Add(a);
+        a = new Level("大师之作", "最后一关：溶开砖塞放油、引熔岩点灯、烧光木栅。", "三件事互不干扰，按顺序来。").New("全部材料");
+        a.Floor().R(M.Stone, 4, 20, 3, 22).R(M.Stone, 44, 20, 3, 22).R(M.Stone, 4, 40, 18, 3).R(M.Stone, 28, 40, 19, 3).R(M.Brick, 22, 40, 6, 3).R(M.Oil, 7, 24, 37, 16)
+         .Cup(6, 62, 38).Ramp(55, 30, 95, 60).R(M.Lamp, 96, 78, 6, 6).R(M.Wood, 120, 50, 3, 34).R(M.Wood, 127, 50, 3, 34).R(M.Wood, 120, 64, 10, 2)
+         .Zone(7, 4, 37, 18).Zone(50, 10, 20, 18).Zone(131, 60, 16, 24).T(M.Acid, 100).T(M.Lava, 200).T(M.Fire, 30)
+         .Gl(new Goal(0, M.Oil, 9, 62, 32, 22, 200, "油池")).Gl(new Goal(5, M.Lamp, 96, 78, 6, 6, 36, "点亮灯")).Gl(new Goal(1, M.Wood, 116, 44, 18, 40, 3, "烧掉木栅"));
+        a.solution = new int[] { M.Acid, 25, 12, 1, 25, 0, M.Lava, 60, 22, 2, 30, 0, M.Fire, 132, 80, 2, 5, 4000 };
+        l.Add(a);
+
+        for (int i = 0; i < l.Count; i = i + 1) {
+            l[i].index = i; l[i].chapter = i / 6;
+            string nm = l[i].name;
+            if (nm == "沙漏入杯") { l[i].newMat = "沙 · 投放"; } else if (nm == "引水入渠") { l[i].newMat = "水往低处流"; }
+            else if (nm == "火烧连营") { l[i].newMat = "火 · 木"; } else if (nm == "油路引火") { l[i].newMat = "油"; }
+            else if (nm == "冰封水闸") { l[i].newMat = "冰"; } else if (nm == "守住粮仓") { l[i].newMat = "炉芯"; }
+            else if (nm == "仓库救火") { l[i].newMat = "灭火"; } else if (nm == "火药开路") { l[i].newMat = "火药 · 砖"; }
+            else if (nm == "藤蔓搭桥") { l[i].newMat = "藤蔓"; } else if (nm == "三路合流") { l[i].newMat = "综合"; }
+            int[] p = Pars.P3();
+            if (i < p.Length && p[i] > 0) { l[i].par3 = p[i]; }
+        }
+        return l;
+    }
+
+    public static Level Sandbox() {
+        Level a = new Level("自由沙盒", "没有目标，没有限制。随便玩。", "试试：火药 + 火、冰 + 盐、种子 + 水、熔岩 + 水、金属 + 火。");
+        a.Floor().Zone(0, 0, Sim.W, Sim.H);
+        int[] ms = new int[] { M.Sand, M.Water, M.Oil, M.Fire, M.Wood, M.Ice, M.Salt, M.Powder, M.Acid, M.Lava, M.Seed, M.Plant, M.Metal, M.Lamp, M.Stone, M.Brick, M.Torch };
+        for (int i = 0; i < ms.Length; i = i + 1) { a.T(ms[i], -1); }
+        a.sandbox = true;
+        a.index = -1;
+        return a;
+    }
+}

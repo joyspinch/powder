@@ -1,3 +1,5 @@
+> **v2（2026-11）**：已基于 `common/kit` 重写，现行说明见 [README.md](README.md)；下文描述的是 v1（源码在 `legacy/src-v1/`）。
+
 # 粉末工坊 · POWDER —— 格子沙盒元素模拟
 
 > 一个格子沙盒（falling-sand）游戏：喷洒沙/水/油/火/木，看它们按物理规则

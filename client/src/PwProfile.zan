@@ -1,0 +1,182 @@
+using System;
+using System.IO;
+using System.Collections.Generic;
+
+// 存档：键值文本。保存时先写临时文件再改名（POSIX rename 原子替换），异常退出不会留下半截档。
+public class PStore {
+    public string dir;
+    string path;
+    List<string> keys;
+    List<string> vals;
+
+    public PStore(string app, string name, string over) {
+        string home = Environment.GetEnvironmentVariable("HOME");
+        string ad = Environment.GetEnvironmentVariable("APPDATA");
+        if (over == null || over == "") { over = Environment.GetEnvironmentVariable("PW_SAVE"); }
+        if (over != null && over != "") { this.dir = over; }
+        else if (ad != null && ad != "") { this.dir = Path.Combine(ad, app); }
+        else { if (home == null || home == "") { home = Path.GetTempPath(); } this.dir = Path.Combine(home, "." + app); }
+        if (!Directory.Exists(this.dir)) { Directory.CreateDirectory(this.dir); }
+        this.path = Path.Combine(this.dir, name + ".txt");
+        this.keys = new List<string>(); this.vals = new List<string>();
+        string src = this.path;
+        if (!File.Exists(src) && File.Exists(src + ".tmp")) { src = src + ".tmp"; }
+        if (File.Exists(src)) {
+            List<string> lines = File.ReadAllText(src).Split('\n');
+            for (int i = 0; i < lines.Count; i = i + 1) {
+                string ln = lines[i].Trim();
+                int eq = ln.IndexOf("=");
+                if (eq <= 0) { continue; }
+                this.keys.Add(ln.Substring(0, eq)); this.vals.Add(ln.Substring(eq + 1));
+            }
+        }
+    }
+    int Find(string k) { for (int i = 0; i < this.keys.Count; i = i + 1) { if (this.keys[i] == k) { return i; } } return -1; }
+    public string Get(string k, string def) { int i = this.Find(k); return i < 0 ? def : this.vals[i]; }
+    public int GetInt(string k, int def) {
+        int i = this.Find(k);
+        if (i < 0 || this.vals[i] == "") { return def; }
+        return Convert.ToInt32(this.vals[i]);
+    }
+    public void Set(string k, string v) { int i = this.Find(k); if (i < 0) { this.keys.Add(k); this.vals.Add(v); } else { this.vals[i] = v; } }
+    public void SetInt(string k, int v) { this.Set(k, Convert.ToString(v)); }
+    public void Clear() { this.keys.Clear(); this.vals.Clear(); }
+    public void Save() {
+        string s = "";
+        for (int i = 0; i < this.keys.Count; i = i + 1) { s = s + this.keys[i] + "=" + this.vals[i] + "\n"; }
+        string tmp = this.path + ".tmp";
+        File.WriteAllText(tmp, s);
+        File.Move(tmp, this.path);
+    }
+    public string SlotPath(int n) { return Path.Combine(this.dir, "sandbox" + Convert.ToString(n) + ".bin"); }
+}
+
+// 玩家档案：星级、记录、统计、成就、设置、每日。
+public class Profile {
+    public PStore st;
+    public int[] stars;
+    public int[] bestUsed;
+    public int[] tried;      // 1 = 失败过（解锁看解法）
+    public int[] tut;        // 教学看过
+    public long boom; public long fizz; public long melt; public long dissolve; public long grow; public long lit; public long obsidian;
+    public long placed;
+    public int replays;
+    public int savedSandbox;
+    public int fastClear;
+    public int lean;
+    public int dailyLast; public int dailyStreak; public int dailyDone; public int dailyBestStreak;
+    public int lastLevel;
+    public double musicVol = 0.8;
+    public double sfxVol = 0.8;
+    public bool showGrid = true;
+    public long achBits;
+
+    public Profile(int levels, string over) {
+        this.st = new PStore("zan-powder", "profile3", over);
+        this.stars = new int[levels]; this.bestUsed = new int[levels]; this.tried = new int[levels]; this.tut = new int[levels];
+        this.Load();
+    }
+    public void Load() {
+        for (int i = 0; i < this.stars.Length; i = i + 1) {
+            string k = Convert.ToString(i);
+            this.stars[i] = this.st.GetInt("s" + k, 0); this.bestUsed[i] = this.st.GetInt("u" + k, 0);
+            this.tried[i] = this.st.GetInt("f" + k, 0); this.tut[i] = this.st.GetInt("t" + k, 0);
+        }
+        this.boom = this.st.GetInt("boom", 0); this.fizz = this.st.GetInt("fizz", 0); this.melt = this.st.GetInt("melt", 0);
+        this.dissolve = this.st.GetInt("dissolve", 0); this.grow = this.st.GetInt("grow", 0); this.lit = this.st.GetInt("lit", 0);
+        this.obsidian = this.st.GetInt("obsidian", 0); this.placed = this.st.GetInt("placed", 0);
+        this.replays = this.st.GetInt("replays", 0); this.savedSandbox = this.st.GetInt("savedsb", 0);
+        this.fastClear = this.st.GetInt("fast", 0); this.lean = this.st.GetInt("lean", 0);
+        this.dailyLast = this.st.GetInt("dlast", 0); this.dailyStreak = this.st.GetInt("dstreak", 0); this.dailyDone = this.st.GetInt("ddone", 0);
+        this.dailyBestStreak = this.st.GetInt("dbest", 0);
+        this.lastLevel = this.st.GetInt("last", 0);
+        this.musicVol = this.st.GetInt("mvol", 80) / 100.0; this.sfxVol = this.st.GetInt("svol", 80) / 100.0;
+        this.showGrid = this.st.GetInt("grid", 1) == 1;
+        long lo = this.st.GetInt("ach0", 0); long hi = this.st.GetInt("ach1", 0);
+        this.achBits = (lo & 0xFFFFFL) | ((hi & 0xFFFFFL) << 20);
+    }
+    public void Save() {
+        for (int i = 0; i < this.stars.Length; i = i + 1) {
+            string k = Convert.ToString(i);
+            this.st.SetInt("s" + k, this.stars[i]); this.st.SetInt("u" + k, this.bestUsed[i]);
+            this.st.SetInt("f" + k, this.tried[i]); this.st.SetInt("t" + k, this.tut[i]);
+        }
+        this.st.SetInt("boom", (int)this.boom); this.st.SetInt("fizz", (int)this.fizz); this.st.SetInt("melt", (int)this.melt);
+        this.st.SetInt("dissolve", (int)this.dissolve); this.st.SetInt("grow", (int)this.grow); this.st.SetInt("lit", (int)this.lit);
+        this.st.SetInt("obsidian", (int)this.obsidian); this.st.SetInt("placed", (int)this.placed);
+        this.st.SetInt("replays", this.replays); this.st.SetInt("savedsb", this.savedSandbox);
+        this.st.SetInt("fast", this.fastClear); this.st.SetInt("lean", this.lean);
+        this.st.SetInt("dlast", this.dailyLast); this.st.SetInt("dstreak", this.dailyStreak); this.st.SetInt("ddone", this.dailyDone);
+        this.st.SetInt("dbest", this.dailyBestStreak);
+        this.st.SetInt("last", this.lastLevel);
+        this.st.SetInt("mvol", (int)Math.Round(this.musicVol * 100)); this.st.SetInt("svol", (int)Math.Round(this.sfxVol * 100));
+        this.st.SetInt("grid", this.showGrid ? 1 : 0);
+        this.st.SetInt("ach0", (int)(this.achBits & 0xFFFFFL)); this.st.SetInt("ach1", (int)((this.achBits >> 20) & 0xFFFFFL));
+        this.st.Save();
+    }
+    public void Reset() {
+        double mv = this.musicVol; double sv = this.sfxVol;
+        this.st.Clear();
+        this.Load();
+        this.musicVol = mv; this.sfxVol = sv;
+        this.Save();
+    }
+    public int TotalStars() { int s = 0; for (int i = 0; i < this.stars.Length; i = i + 1) { s = s + this.stars[i]; } return s; }
+    public int Count3() { int s = 0; for (int i = 0; i < this.stars.Length; i = i + 1) { if (this.stars[i] >= 3) { s = s + 1; } } return s; }
+    public int Cleared() { int s = 0; for (int i = 0; i < this.stars.Length; i = i + 1) { if (this.stars[i] > 0) { s = s + 1; } } return s; }
+    public bool ChapterDone(int c) { for (int i = c * 6; i < c * 6 + 6 && i < this.stars.Length; i = i + 1) { if (this.stars[i] == 0) { return false; } } return true; }
+    public int ChapterStars(int c) { int s = 0; for (int i = c * 6; i < c * 6 + 6 && i < this.stars.Length; i = i + 1) { s = s + this.stars[i]; } return s; }
+    public bool ChapterOpen(int c) { return this.TotalStars() >= Level.ChapterStars()[c] && (c == 0 || this.ChapterStars(c - 1) > 0); }
+    public bool LevelOpen(int i) {
+        int c = i / 6;
+        if (!this.ChapterOpen(c)) { return false; }
+        return i % 6 == 0 || this.stars[i - 1] > 0;
+    }
+    public bool Has(int a) { return ((this.achBits >> a) & 1L) != 0; }
+}
+
+// 成就
+public class Ach {
+    public static string[] Names() { return new string[] {
+        "初出茅庐", "沙水入门", "玩火高手", "冰雪聪明", "爆破专家", "化学家", "冶金师", "园丁",
+        "第一颗三星", "精打细算", "完美主义", "星光满天", "大满贯",
+        "轰！", "消防员", "融冰者", "腐蚀者", "绿手指", "点灯人", "黑曜石匠",
+        "沙盒艺术家", "每日打卡", "坚持不懈", "观摩学习", "速战速决", "零浪费" }; }
+    public static string[] Descs() { return new string[] {
+        "通关第一关", "通关「沙与水」全部 6 关", "通关「火与木」全部 6 关", "通关「冰与盐」全部 6 关", "通关「火药与砖」全部 6 关",
+        "通关「酸蚀」全部 6 关", "通关「熔岩与金属」全部 6 关", "通关「生长」全部 6 关",
+        "任意一关拿到三星", "10 关三星", "30 关三星", "累计 100 颗星", "全部 42 关三星",
+        "累计引爆 100 次", "累计灭火 / 汽化 500 次", "累计融化 1000 格冰", "酸累计溶解 500 格", "藤蔓累计生长 1000 格",
+        "累计点亮 200 格灯", "累计生成 100 格黑曜石",
+        "保存一次沙盒作品", "完成一次每日挑战", "每日挑战连续 3 天", "看一次解法演示", "10 秒内通关任意一关", "用量不到三星线一半就通关" }; }
+    public static int Count() { return 26; }
+    // 返回进度（0..target）
+    public static int Target(int a) {
+        int[] t = new int[] { 1, 6, 6, 6, 6, 6, 6, 6, 1, 10, 30, 100, 42, 100, 500, 1000, 500, 1000, 200, 100, 1, 1, 3, 1, 1, 1 };
+        return t[a];
+    }
+    public static int Progress(Profile p, int a) {
+        if (a == 0) { return p.Cleared() > 0 ? 1 : 0; }
+        if (a >= 1 && a <= 7) {
+            int c = a - 1; int n = 0;
+            for (int i = c * 6; i < c * 6 + 6; i = i + 1) { if (p.stars[i] > 0) { n = n + 1; } }
+            return n;
+        }
+        if (a == 8) { return p.Count3() > 0 ? 1 : 0; }
+        if (a == 9 || a == 10 || a == 12) { return p.Count3(); }
+        if (a == 11) { return p.TotalStars(); }
+        if (a == 13) { return (int)p.boom; }
+        if (a == 14) { return (int)p.fizz; }
+        if (a == 15) { return (int)p.melt; }
+        if (a == 16) { return (int)p.dissolve; }
+        if (a == 17) { return (int)p.grow; }
+        if (a == 18) { return (int)p.lit; }
+        if (a == 19) { return (int)p.obsidian; }
+        if (a == 20) { return p.savedSandbox; }
+        if (a == 21) { return p.dailyDone; }
+        if (a == 22) { return p.dailyBestStreak; }
+        if (a == 23) { return p.replays; }
+        if (a == 24) { return p.fastClear; }
+        return p.lean;
+    }
+}

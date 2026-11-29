@@ -1,4 +1,4 @@
 name = powder
 type = gui
-entry = src/main.zan
+entry = src/PwApp.zan
 target = exe

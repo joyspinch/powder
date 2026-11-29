@@ -1,0 +1,81 @@
+using System;
+using Kit;
+
+// 每日挑战：按日期种子从 8 种模板里程序化生成一关，并附带按几何推出的参考解。
+// 生成后由 PwApp 用参考解实跑验证，不通过就换下一个变体（只发放验证过能解的关）。
+public class Daily {
+    public static int Today() { return (int)(DateTime.GetCurrentUnixMilliseconds() / 86400000L); }
+
+    public static string[] TemplateNames() { return new string[] { "沙杯", "斜坡引水", "油路引火", "冰闸", "爆破放水", "灯塔", "酸蚀砖柱", "撒盐开闸" }; }
+
+    public static Level Make(int day, int attempt) {
+        KRng r = new KRng(day * 7919 + attempt * 104729 + 17);
+        r.Next(); r.Next();
+        int t = (day + attempt * 3) % 8;
+        int mod = r.Range(3);           // 0 无 1 预算收紧 2 限时
+        Level a;
+        if (t == 0) {
+            int w = 28 + r.Range(14); int x = 15 + r.Range(150 - w - 30); int top = 54 + r.Range(14);
+            int inner = (w - 6) * (84 - top);
+            int need = inner / 2 / 10 * 10;
+            a = new Level("每日 · 沙杯", "把沙子倒进石杯，装满 " + Convert.ToString(need) + " 格。", "对准杯口中间倒。");
+            a.Floor().Cup(x, top, w).Zone(Math.Max(0, x - 8), 4, w + 16, 30).T(M.Sand, need * 2 + 100)
+             .Gl(new Goal(0, M.Sand, x + 3, top, w - 6, 84 - top, need, "杯里的沙"));
+            a.solution = new int[] { M.Sand, x + w / 2, 14, 3, need / 6 + 12, 900 };
+        } else if (t == 1) {
+            int y0 = 26 + r.Range(10); int y1 = y0 + 18 + r.Range(10); int xe = 96 + r.Range(16);
+            a = new Level("每日 · 斜坡引水", "只能在左上角放水，让水顺坡流进右边的水池。", "水顺着坡流，别倒得太猛。");
+            a.Floor().Ramp(0, y0, xe, y1).R(M.Stone, xe - 4, y1 + 3, 3, 84 - y1 - 3).Zone(2, 4, 36, y0 - 8).T(M.Water, 900)
+             .Gl(new Goal(0, M.Water, xe - 1, y1 - 6, 150 - xe + 1, 90 - y1 - 6, 280, "水池里的水"));
+            a.solution = new int[] { M.Water, 18, (y0 - 8) / 2 + 4, 3, 105, 1200 };
+        } else if (t == 2) {
+            int cx = 70 + r.Range(30);
+            a = new Level("每日 · 油路引火", "铺一条油路把火引到木箱。", "油层要够厚。");
+            a.Floor().R(M.Wood, cx, 70, 12, 14).R(M.Stone, cx + 14, 76, 3, 8).Zone(2, 40, 40, 44).T(M.Oil, 600).T(M.Fire, 30)
+             .Gl(new Goal(1, M.Wood, cx - 4, 60, 20, 24, 0, "烧掉木箱"));
+            a.solution = new int[] { M.Oil, 20, 60, 3, 45 + (cx - 70) / 2, 450, M.Fire, 12, 78, 2, 6, 3000 };
+        } else if (t == 3) {
+            int px = 66 + r.Range(14);
+            a = new Level("每日 · 冰闸", "融开水库底部的冰塞，装满下面的水箱。", "火要碰到冰。");
+            a.Floor().R(M.Stone, 44, 8, 3, 34).R(M.Stone, 104, 8, 3, 34).R(M.Stone, 44, 40, px - 44, 3).R(M.Stone, px + 7, 40, 107 - px - 7, 3).R(M.Ice, px, 40, 7, 2)
+             .R(M.Water, 47, 10, 57, 30).Cup(px - 13, 62, 33).Zone(px - 16, 44, 40, 15).T(M.Fire, 90)
+             .Gl(new Goal(0, M.Water, px - 10, 62, 27, 22, 280, "水箱里的水"));
+            a.solution = new int[] { M.Fire, px + 3, 47, 2, 4, 200, M.Fire, px + 3, 47, 2, 4, 200, M.Fire, px + 3, 47, 2, 4, 200, M.Fire, px + 3, 47, 2, 4, 2000 };
+        } else if (t == 4) {
+            int wx = 34 + r.Range(14);
+            a = new Level("每日 · 爆破放水", "炸开砖墙，让水流进右边的深坑。", "火药堆在墙脚，再点火。");
+            a.R(M.Stone, 0, 70, 96, 18).R(M.Brick, wx, 40, 6, 30).R(M.Water, 0, 42, wx, 28).Zone(wx + 6, 20, 40, 49).T(M.Powder, 130).T(M.Fire, 20)
+             .Gl(new Goal(0, M.Water, 96, 60, 54, 28, 300, "深坑里的水"));
+            a.solution = new int[] { M.Powder, wx + 8, 50, 2, 16, 240, M.Fire, wx + 18, 67, 2, 4, 0, M.Fire, wx + 15, 62, 2, 4, 2400 };
+        } else if (t == 5) {
+            int px = 30 + r.Range(90); int ty = 20 + r.Range(25);
+            a = new Level("每日 · 灯塔", "烧热金属杆，点亮杆顶的灯。", "热量顺着金属往上传。");
+            a.Floor().R(M.Lamp, px - 2, ty, 6, 6).R(M.Metal, px, ty + 6, 2, 84 - ty - 6).Zone(px - 20, 62, 40, 22).T(M.Fire, 30)
+             .Gl(new Goal(5, M.Lamp, px - 2, ty, 6, 6, 36, "点亮灯"));
+            a.solution = new int[] { M.Fire, px - 3, 80, 2, 5, 2000 };
+        } else if (t == 6) {
+            int px = 30 + r.Range(90); int ph = 18 + r.Range(14); int pw = 6 + r.Range(6);
+            a = new Level("每日 · 酸蚀砖柱", "把砖柱溶干净。", "酸会被消耗，倒足量。");
+            a.Floor().R(M.Brick, px, 84 - ph, pw, ph).Zone(px - 10, 10, pw + 20, 84 - ph - 14).T(M.Acid, 120 + ph * pw * 3 / 2)
+             .Gl(new Goal(2, M.Brick, px - 4, 80 - ph, pw + 8, ph + 4, 0, "溶掉砖柱"));
+            a.solution = new int[] { M.Acid, px + pw / 2, 20, 2, 40 + ph * pw / 3, 2600 };
+        } else {
+            int depth = 20 + r.Range(8);
+            a = new Level("每日 · 撒盐开闸", "盐沉过水底化开冰塞，装满水箱。", "盐会在水里慢慢溶掉，多撒一些。");
+            a.Floor().R(M.Stone, 44, 8, 3, 34).R(M.Stone, 104, 8, 3, 34).R(M.Stone, 44, 40, 28, 3).R(M.Stone, 79, 40, 28, 3).R(M.Ice, 72, 40, 7, 2)
+             .R(M.Water, 47, 40 - depth, 57, depth).Cup(60, 62, 31).Zone(47, 2, 57, 34 - depth).T(M.Salt, 140)
+             .Gl(new Goal(0, M.Water, 63, 62, 25, 22, 300, "水箱里的水"));
+            a.solution = new int[] { M.Salt, 75, (36 - depth) / 2 + 1, 2, 34, 2600 };
+        }
+        if (mod == 1) {
+            for (int i = 0; i < a.tools.Count; i = i + 1) { a.tools[i].budget = a.tools[i].budget * 85 / 100; }
+            a.brief = a.brief + "（今日：材料 -15%）";
+        } else if (mod == 2) {
+            a.Gl(new Goal(7, 0, 0, 0, 0, 0, 75, "75 秒内完成"));
+            a.brief = a.brief + "（今日：限时 75 秒）";
+        }
+        a.index = -2;
+        a.chapter = t;
+        return a;
+    }
+}

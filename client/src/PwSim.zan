@@ -1,0 +1,468 @@
+using System;
+using Kit;
+
+// 材料编号
+public class M {
+    public const int Empty = 0;
+    public const int Stone = 1;
+    public const int Sand = 2;
+    public const int Water = 3;
+    public const int Oil = 4;
+    public const int Fire = 5;
+    public const int Wood = 6;
+    public const int Smoke = 7;
+    public const int Steam = 8;
+    public const int Ash = 9;
+    public const int Ice = 10;
+    public const int Powder = 11;
+    public const int Plant = 12;
+    public const int Torch = 13;
+    public const int Brick = 14;
+    public const int Acid = 15;
+    public const int Lava = 16;
+    public const int Salt = 17;
+    public const int Seed = 18;
+    public const int Metal = 19;
+    public const int Lamp = 20;
+    public const int Obsidian = 21;
+    public const int Count = 22;
+
+    public static string Name(int m) {
+        string[] t = new string[] { "空", "石", "沙", "水", "油", "火", "木", "烟", "蒸汽", "灰", "冰", "火药", "藤蔓", "炉芯", "砖", "酸", "熔岩", "盐", "种子", "金属", "灯", "黑曜石" };
+        return t[m];
+    }
+    public static int Color(int m) {
+        int[] t = new int[] { 0, 0xFF6B6F78, 0xFFE2BD6B, 0xFF3C8FE0, 0xFF5A3A1E, 0xFFFF8A2A, 0xFF9A6234, 0xFF5D5A5C, 0xFFC8D6E2, 0xFF8E8A84, 0xFFA8E4F6, 0xFF3A3436, 0xFF4FB548, 0xFFFF5A1E, 0xFFA4503C, 0xFFA6E83C, 0xFFFF6A14, 0xFFF4F1EA, 0xFFB08850, 0xFF8E9AAE, 0xFF5A5440, 0xFF3A2A4A };
+        return t[m];
+    }
+    public static bool Liquid(int m) { return m == Water || m == Oil || m == Acid || m == Lava; }
+    public static bool Gas(int m) { return m == Smoke || m == Steam || m == Fire; }
+    public static bool Static(int m) { return m == Stone || m == Wood || m == Ice || m == Plant || m == Torch || m == Brick || m == Metal || m == Lamp || m == Obsidian; }
+    public static bool Grainy(int m) { return m == Sand || m == Ash || m == Powder || m == Salt || m == Seed; }
+}
+
+// 落沙格子模拟。确定性：固定扫描顺序 + 显式种子。
+public class Sim {
+    public const int W = 150;
+    public const int H = 88;
+    public byte[] mat;
+    public int[] life;
+    public byte[] flag;      // bit0 关卡固定（不可擦） bit1 木头燃烧（熄灭留灰）
+    public int[] stamp;
+    public int frame;
+    public KRng rng;
+    public int booms;        // 本帧爆炸次数（给音效/震屏）
+    public int boomX; public int boomY;
+    public int fizz;         // 本帧灭火/汽化次数
+    public int ignites;
+    // 累计统计（成就用）
+    public int totBoom; public int totFizz; public int totMelt; public int totDissolve; public int totGrow; public int totLit; public int totObsidian;
+
+    public Sim(int seed) {
+        this.mat = new byte[W * H];
+        this.life = new int[W * H];
+        this.flag = new byte[W * H];
+        this.stamp = new int[W * H];
+        this.rng = new KRng(seed);
+    }
+
+    public int At(int x, int y) {
+        if (x < 0 || x >= W || y < 0 || y >= H) { return M.Stone; }
+        return this.mat[y * W + x];
+    }
+    public bool Fixed(int i) { return (this.flag[i] & 1) != 0; }
+
+    public void Put(int x, int y, int m, bool fixedCell) {
+        if (x < 0 || x >= W || y < 0 || y >= H) { return; }
+        int i = y * W + x;
+        this.mat[i] = (byte)m;
+        this.flag[i] = (byte)(fixedCell ? 1 : 0);
+        this.life[i] = this.InitLife(m);
+    }
+    int InitLife(int m) {
+        if (m == M.Fire) { return 40 + this.rng.Range(40); }
+        if (m == M.Smoke) { return 50 + this.rng.Range(70); }
+        if (m == M.Steam) { return 160 + this.rng.Range(160); }
+        return 0;
+    }
+    void Set(int i, int m) {
+        this.mat[i] = (byte)m;
+        this.flag[i] = (byte)(this.flag[i] & 1);
+        this.life[i] = this.InitLife(m);
+        this.stamp[i] = this.frame;
+    }
+    void Swap(int a, int b) {
+        byte m = this.mat[a]; this.mat[a] = this.mat[b]; this.mat[b] = m;
+        int l = this.life[a]; this.life[a] = this.life[b]; this.life[b] = l;
+        byte f = this.flag[a]; this.flag[a] = this.flag[b]; this.flag[b] = f;
+        this.stamp[a] = this.frame; this.stamp[b] = this.frame;
+    }
+
+    public int CountIn(int m, int x0, int y0, int w, int h) {
+        int n = 0;
+        for (int y = y0; y < y0 + h; y = y + 1) {
+            for (int x = x0; x < x0 + w; x = x + 1) {
+                if (x >= 0 && x < W && y >= 0 && y < H && this.mat[y * W + x] == m) { n = n + 1; }
+            }
+        }
+        return n;
+    }
+    public int CountBurningIn(int x0, int y0, int w, int h) {
+        int n = 0;
+        for (int y = y0; y < y0 + h; y = y + 1) {
+            for (int x = x0; x < x0 + w; x = x + 1) {
+                if (x >= 0 && x < W && y >= 0 && y < H) {
+                    int i = y * W + x;
+                    if (this.mat[i] == M.Fire && (this.flag[i] & 2) != 0) { n = n + 1; }
+                }
+            }
+        }
+        return n;
+    }
+
+    public void Step() {
+        this.frame = this.frame + 1;
+        this.booms = 0; this.fizz = 0; this.ignites = 0;
+        bool ltr = (this.frame & 1) == 0;
+        for (int y = H - 1; y >= 0; y = y - 1) {
+            for (int k = 0; k < W; k = k + 1) {
+                int x = ltr ? k : W - 1 - k;
+                int i = y * W + x;
+                int m = this.mat[i];
+                if (m == M.Empty || m == M.Stone || m == M.Brick || m == M.Wood || m == M.Obsidian) { continue; }
+                if (this.stamp[i] == this.frame) { continue; }
+                if (m == M.Sand || m == M.Ash || m == M.Powder) { this.Grain(x, y, i, m); }
+                else if (m == M.Water || m == M.Oil) { this.Liquid(x, y, i, m); }
+                else if (m == M.Acid) { if (this.AcidCell(x, y, i)) { this.Liquid(x, y, i, m); } }
+                else if (m == M.Lava) { if (this.LavaCell(x, y, i)) { this.Liquid(x, y, i, m); } }
+                else if (m == M.Salt) { if (this.SaltCell(x, y, i)) { this.Grain(x, y, i, m); } }
+                else if (m == M.Seed) { if (this.SeedCell(x, y, i)) { this.Grain(x, y, i, m); } }
+                else if (m == M.Metal) { this.MetalCell(x, y, i); }
+                else if (m == M.Lamp) { this.LampCell(x, y, i); }
+                else if (m == M.Fire) { this.FireCell(x, y, i); }
+                else if (m == M.Smoke || m == M.Steam) { this.GasCell(x, y, i, m); }
+                else if (m == M.Ice) { this.IceCell(x, y, i); }
+                else if (m == M.Plant) { this.PlantCell(x, y, i); }
+                else if (m == M.Torch) { this.TorchCell(x, y, i); }
+            }
+        }
+    }
+
+    bool Sinks(int m, int below) {
+        // 颗粒能沉进液体/气体
+        return below == M.Empty || (M.Liquid(below) && below != M.Lava) || below == M.Smoke || below == M.Steam;
+    }
+
+    void Grain(int x, int y, int i, int m) {
+        if (m == M.Ash && this.rng.Range(3) == 0) { return; }
+        int b = this.At(x, y + 1);
+        if (y + 1 < H && this.Sinks(m, b)) {
+            if (M.Liquid(b) && this.rng.Range(3) == 0) { return; }   // 水里下沉慢一些
+            this.Swap(i, i + W); return;
+        }
+        int d = this.rng.Range(2) == 0 ? -1 : 1;
+        for (int t = 0; t < 2; t = t + 1) {
+            int nx = x + d;
+            if (nx >= 0 && nx < W && y + 1 < H) {
+                int c = this.mat[(y + 1) * W + nx];
+                int side = this.mat[y * W + nx];
+                if (this.Sinks(m, c) && (side == M.Empty || M.Liquid(side) || M.Gas(side))) { this.Swap(i, (y + 1) * W + nx); return; }
+            }
+            d = -d;
+        }
+    }
+
+    void Liquid(int x, int y, int i, int m) {
+        int b = this.At(x, y + 1);
+        if (y + 1 < H && (b == M.Empty || b == M.Smoke || b == M.Steam)) { this.Swap(i, i + W); return; }
+        if ((m == M.Water || m == M.Acid) && b == M.Oil && y + 1 < H) { this.Swap(i, i + W); return; }
+        if (m == M.Lava && this.rng.Range(100) < 55) { return; }   // 熔岩黏稠
+        int d = this.rng.Range(2) == 0 ? -1 : 1;
+        for (int t = 0; t < 2; t = t + 1) {
+            int nx = x + d;
+            if (nx >= 0 && nx < W && y + 1 < H) {
+                int c = this.mat[(y + 1) * W + nx];
+                if (c == M.Empty && this.mat[y * W + nx] == M.Empty) { this.Swap(i, (y + 1) * W + nx); return; }
+            }
+            d = -d;
+        }
+        // 横向铺开（最多 4 格）
+        int dir = this.rng.Range(2) == 0 ? -1 : 1;
+        for (int t = 0; t < 2; t = t + 1) {
+            int best = -1;
+            int reach = m == M.Lava ? 2 : 4;
+            for (int s = 1; s <= reach; s = s + 1) {
+                int nx = x + dir * s;
+                if (nx < 0 || nx >= W) { break; }
+                int c = this.mat[y * W + nx];
+                if (c != M.Empty) { break; }
+                best = nx;
+                if (y + 1 < H && this.mat[(y + 1) * W + nx] == M.Empty) { break; }
+            }
+            if (best >= 0) { this.Swap(i, y * W + best); return; }
+            dir = -dir;
+        }
+    }
+
+    void FireCell(int x, int y, int i) {
+        bool wood = (this.flag[i] & 2) != 0;
+        // 邻居反应
+        for (int k = 0; k < 8; k = k + 1) {
+            int dx = k < 3 ? k - 1 : (k == 3 ? -1 : (k == 4 ? 1 : k - 6));
+            int dy = k < 3 ? -1 : (k < 5 ? 0 : 1);
+            int nx = x + dx; int ny = y + dy;
+            if (nx < 0 || nx >= W || ny < 0 || ny >= H) { continue; }
+            int j = ny * W + nx;
+            int n = this.mat[j];
+            if (n == M.Water) {
+                this.fizz = this.fizz + 1; this.totFizz = this.totFizz + 1;
+                if (this.rng.Range(2) == 0) { this.Set(j, M.Steam); }
+                this.Set(i, this.rng.Range(3) == 0 ? M.Steam : M.Empty);
+                return;
+            }
+            if (n == M.Wood && this.rng.Range(1000) < (dy < 0 ? 45 : (dy == 0 ? 22 : 9))) { this.Ignite(j, true, 90 + this.rng.Range(70)); }
+            else if (n == M.Oil && this.rng.Range(100) < 30) { this.Ignite(j, false, 25 + this.rng.Range(30)); }
+            else if (n == M.Plant && this.rng.Range(1000) < 50) { this.Ignite(j, true, 40 + this.rng.Range(30)); }
+            else if (n == M.Powder) { this.Explode(nx, ny); return; }
+            else if (n == M.Ice && this.rng.Range(100) < 14) { this.Set(j, M.Water); this.totMelt = this.totMelt + 1; }
+            else if (n == M.Seed && this.rng.Range(100) < 10) { this.Ignite(j, true, 20); }
+        }
+        // 沙/灰盖住火头：闷熄（木头保住）
+        int above = this.At(x, y - 1);
+        if (above == M.Sand && y > 0 && this.rng.Range(100) < 20) {
+            this.fizz = this.fizz + 1;
+            if (wood) { this.mat[i] = (byte)M.Wood; this.flag[i] = (byte)(this.flag[i] & 1); this.life[i] = 0; this.stamp[i] = this.frame; }
+            else { this.Set(i, M.Empty); }
+            return;
+        }
+        this.life[i] = this.life[i] - 1;
+        if (this.life[i] <= 0) {
+            if (wood) { this.Set(i, this.rng.Range(10) < 6 ? M.Ash : M.Smoke); }
+            else { this.Set(i, this.rng.Range(10) < 4 ? M.Smoke : M.Empty); }
+            return;
+        }
+        if (wood) {
+            // 燃烧的木头原地烧，向上吐火苗
+            if (y > 0 && this.mat[i - W] == M.Empty && this.rng.Range(100) < 10) { this.Ignite(i - W, false, 8 + this.rng.Range(14)); }
+            return;
+        }
+        // 火苗上窜 + 抖动
+        int r = this.rng.Range(10);
+        if (r < 6) {
+            int ny = y - 1;
+            int nx = x + this.rng.Range(3) - 1;
+            if (ny >= 0 && nx >= 0 && nx < W && this.mat[ny * W + nx] == M.Empty) { this.Swap(i, ny * W + nx); }
+        }
+    }
+    void Ignite(int j, bool wood, int lifeV) {
+        this.mat[j] = (byte)M.Fire;
+        this.flag[j] = (byte)((this.flag[j] & 1) | (wood ? 2 : 0));
+        this.life[j] = lifeV;
+        this.stamp[j] = this.frame;
+        this.ignites = this.ignites + 1;
+    }
+
+    public void Explode(int cx, int cy) {
+        this.booms = this.booms + 1; this.totBoom = this.totBoom + 1;
+        this.boomX = cx; this.boomY = cy;
+        int r = 6;
+        for (int dy = -r; dy <= r; dy = dy + 1) {
+            for (int dx = -r; dx <= r; dx = dx + 1) {
+                if (dx * dx + dy * dy > r * r) { continue; }
+                int x = cx + dx; int y = cy + dy;
+                if (x < 0 || x >= W || y < 0 || y >= H) { continue; }
+                int j = y * W + x;
+                int m = this.mat[j];
+                if (m == M.Stone || m == M.Torch || m == M.Metal || m == M.Lamp || m == M.Obsidian || m == M.Lava) { continue; }
+                if (m == M.Powder && (dx != 0 || dy != 0)) { continue; }  // 连锁交给火
+                if (m == M.Water) { this.Set(j, M.Steam); continue; }
+                bool core = dx * dx + dy * dy <= 9;
+                if (core) { this.Ignite(j, false, 8 + this.rng.Range(14)); }
+                else if (m == M.Brick || m == M.Ice || m == M.Wood || m == M.Plant) { this.Set(j, this.rng.Range(2) == 0 ? M.Smoke : M.Empty); }
+                else if (m == M.Empty) { if (this.rng.Range(3) == 0) { this.Ignite(j, false, 6 + this.rng.Range(10)); } }
+                else if (m == M.Sand || m == M.Ash) { this.Set(j, M.Empty); }
+            }
+        }
+    }
+
+    void GasCell(int x, int y, int i, int m) {
+        this.life[i] = this.life[i] - 1;
+        if (this.life[i] <= 0) {
+            if (m == M.Steam && this.rng.Range(10) < 4) { this.Set(i, M.Water); } else { this.Set(i, M.Empty); }
+            return;
+        }
+        if (m == M.Steam) {
+            // 碰到冰就凝结
+            if (this.At(x, y - 1) == M.Ice || this.At(x - 1, y) == M.Ice || this.At(x + 1, y) == M.Ice) { this.Set(i, M.Water); return; }
+        }
+        int r = this.rng.Range(10);
+        int nx = x + this.rng.Range(3) - 1;
+        int ny = r < 7 ? y - 1 : y;
+        if (nx < 0 || nx >= W || ny < 0) { return; }
+        int j = ny * W + nx;
+        int c = this.mat[j];
+        if (c == M.Empty) { this.Swap(i, j); }
+        else if (M.Liquid(c) && ny < y) { this.Swap(i, j); }
+    }
+
+    void IceCell(int x, int y, int i) {
+        int heat = 0;
+        if (this.At(x, y - 1) == M.Fire || this.At(x, y + 1) == M.Fire || this.At(x - 1, y) == M.Fire || this.At(x + 1, y) == M.Fire) { heat = 14; }
+        if (this.At(x, y - 1) == M.Steam || this.At(x, y + 1) == M.Steam || this.At(x - 1, y) == M.Steam || this.At(x + 1, y) == M.Steam) { heat = heat + 2; }
+        if (heat > 0 && this.rng.Range(100) < heat) { this.Set(i, M.Water); this.flag[i] = 0; this.totMelt = this.totMelt + 1; }
+    }
+
+    void PlantCell(int x, int y, int i) {
+        // 种子发芽后的茎：向上长
+        if (this.life[i] > 0 && this.rng.Range(100) < 14) {
+            if (y > 0 && (this.mat[i - W] == M.Empty || this.mat[i - W] == M.Water)) {
+                int j = i - W;
+                this.mat[j] = (byte)M.Plant; this.flag[j] = 0; this.life[j] = this.life[i] - 1; this.stamp[j] = this.frame;
+                this.life[i] = 0; this.totGrow = this.totGrow + 1;
+                // 偶尔长片叶子
+                if (this.rng.Range(100) < 25) {
+                    int sx = this.rng.Range(2) == 0 ? -1 : 1;
+                    if (this.At(x + sx, y) == M.Empty) { int l = i + sx; this.mat[l] = (byte)M.Plant; this.flag[l] = 0; this.life[l] = 0; this.stamp[l] = this.frame; }
+                }
+            } else { this.life[i] = 0; }
+            return;
+        }
+        if (this.rng.Range(100) >= 7) { return; }
+        int k = this.rng.Range(4);
+        int nx = x + (k == 0 ? -1 : (k == 1 ? 1 : 0));
+        int ny = y + (k == 2 ? -1 : (k == 3 ? 1 : 0));
+        if (this.At(nx, ny) == M.Water) {
+            int j = ny * W + nx;
+            this.mat[j] = (byte)M.Plant; this.flag[j] = 0; this.life[j] = 0; this.stamp[j] = this.frame;
+            this.totGrow = this.totGrow + 1;
+        }
+    }
+
+    // 4 邻居里有没有 m
+    bool Near(int x, int y, int m) { return this.At(x, y - 1) == m || this.At(x, y + 1) == m || this.At(x - 1, y) == m || this.At(x + 1, y) == m; }
+    int NearIdx(int x, int y, int m) {
+        if (y > 0 && this.At(x, y - 1) == m) { return (y - 1) * W + x; }
+        if (y + 1 < H && this.At(x, y + 1) == m) { return (y + 1) * W + x; }
+        if (x > 0 && this.At(x - 1, y) == m) { return y * W + x - 1; }
+        if (x + 1 < W && this.At(x + 1, y) == m) { return y * W + x + 1; }
+        return -1;
+    }
+    public bool Hot(int x, int y) {
+        int m = this.At(x, y);
+        if (m == M.Fire || m == M.Lava || m == M.Torch) { return true; }
+        if (m == M.Metal && x >= 0 && x < W && y >= 0 && y < H && this.life[y * W + x] > 25) { return true; }
+        return false;
+    }
+
+    // 酸：溶解相邻的软材料（自己也会消耗），遇水被稀释。返回 true = 继续流动
+    bool AcidCell(int x, int y, int i) {
+        for (int k = 0; k < 4; k = k + 1) {
+            int nx = x + (k == 0 ? -1 : (k == 1 ? 1 : 0)); int ny = y + (k == 2 ? -1 : (k == 3 ? 1 : 0));
+            if (nx < 0 || nx >= W || ny < 0 || ny >= H) { continue; }
+            int j = ny * W + nx; int n = this.mat[j];
+            bool soft = n == M.Sand || n == M.Wood || n == M.Brick || n == M.Plant || n == M.Ash || n == M.Ice || n == M.Salt || n == M.Seed || n == M.Powder;
+            if (soft && this.rng.Range(100) < 10) {
+                this.Set(j, this.rng.Range(3) == 0 ? M.Smoke : M.Empty);
+                this.totDissolve = this.totDissolve + 1; this.fizz = this.fizz + 1;
+                if (this.rng.Range(100) < 30) { this.Set(i, M.Empty); return false; }
+            } else if (n == M.Water && this.rng.Range(100) < 3) { this.Set(i, M.Water); return false; }
+        }
+        return true;
+    }
+    // 熔岩：点燃、融冰、遇水凝成黑曜石
+    bool LavaCell(int x, int y, int i) {
+        for (int k = 0; k < 4; k = k + 1) {
+            int nx = x + (k == 0 ? -1 : (k == 1 ? 1 : 0)); int ny = y + (k == 2 ? -1 : (k == 3 ? 1 : 0));
+            if (nx < 0 || nx >= W || ny < 0 || ny >= H) { continue; }
+            int j = ny * W + nx; int n = this.mat[j];
+            if (n == M.Water) {
+                this.Set(j, M.Steam); this.Set(i, M.Obsidian); this.totObsidian = this.totObsidian + 1; this.fizz = this.fizz + 1;
+                return false;
+            }
+            if (n == M.Wood && this.rng.Range(100) < 4) { this.Ignite(j, true, 90 + this.rng.Range(60)); }
+            else if (n == M.Oil && this.rng.Range(100) < 40) { this.Ignite(j, false, 25 + this.rng.Range(30)); }
+            else if ((n == M.Plant || n == M.Seed) && this.rng.Range(100) < 6) { this.Ignite(j, true, 30); }
+            else if (n == M.Powder) { this.Explode(nx, ny); }
+            else if (n == M.Ice && this.rng.Range(100) < 15) { this.Set(j, M.Water); this.totMelt = this.totMelt + 1; }
+            else if (n == M.Empty && ny < y && this.rng.Range(1000) < 4) { this.Ignite(j, false, 6 + this.rng.Range(8)); }
+        }
+        return true;
+    }
+    // 盐：化冰；落进水里会慢慢溶掉
+    bool SaltCell(int x, int y, int i) {
+        int ice = this.NearIdx(x, y, M.Ice);
+        if (ice >= 0 && this.rng.Range(100) < 6) {
+            this.Set(ice, M.Water); this.flag[ice] = 0; this.totMelt = this.totMelt + 1;
+            if (this.rng.Range(100) < 25) { this.Set(i, M.Empty); return false; }
+        }
+        if (this.Near(x, y, M.Water) && this.rng.Range(1000) < 6) { this.Set(i, M.Empty); return false; }
+        return true;
+    }
+    // 种子：落在沙/灰上并碰到水就发芽
+    bool SeedCell(int x, int y, int i) {
+        int below = this.At(x, y + 1);
+        if ((below == M.Sand || below == M.Ash || below == M.Plant) && this.Near(x, y, M.Water) && this.rng.Range(100) < 8) {
+            this.mat[i] = (byte)M.Plant; this.life[i] = 40 + this.rng.Range(14); this.flag[i] = (byte)(this.flag[i] & 1); this.stamp[i] = this.frame;
+            this.totGrow = this.totGrow + 1;
+            return false;
+        }
+        return true;
+    }
+    // 金属：导热。热源让它变烫，烫的金属点火、融冰、烧水
+    void MetalCell(int x, int y, int i) {
+        int h = this.life[i] - 1;
+        if (h < 0) { h = 0; }
+        if (this.Near(x, y, M.Fire) || this.Near(x, y, M.Lava) || this.Near(x, y, M.Torch)) { h = 100; }
+        for (int k = 0; k < 4; k = k + 1) {
+            int nx = x + (k == 0 ? -1 : (k == 1 ? 1 : 0)); int ny = y + (k == 2 ? -1 : (k == 3 ? 1 : 0));
+            if (nx < 0 || nx >= W || ny < 0 || ny >= H) { continue; }
+            int j = ny * W + nx; int n = this.mat[j];
+            if (n == M.Metal) { if (this.life[j] - 1 > h) { h = this.life[j] - 1; } continue; }
+            if (this.life[i] <= 25) { continue; }
+            if (n == M.Wood && this.rng.Range(1000) < 15) { this.Ignite(j, true, 90 + this.rng.Range(60)); }
+            else if (n == M.Oil && this.rng.Range(100) < 10) { this.Ignite(j, false, 25 + this.rng.Range(30)); }
+            else if (n == M.Powder) { this.Explode(nx, ny); }
+            else if (n == M.Ice && this.rng.Range(100) < 8) { this.Set(j, M.Water); this.totMelt = this.totMelt + 1; }
+            else if (n == M.Water && this.rng.Range(100) < 2) { this.Set(j, M.Steam); this.fizz = this.fizz + 1; }
+        }
+        this.life[i] = h;
+    }
+    // 灯：碰到热源就亮，亮了不再灭
+    void LampCell(int x, int y, int i) {
+        if ((this.flag[i] & 4) != 0) { return; }
+        bool glow = this.LitAt(x, y - 1) || this.LitAt(x, y + 1) || this.LitAt(x - 1, y) || this.LitAt(x + 1, y);
+        if (this.Hot(x, y - 1) || this.Hot(x, y + 1) || this.Hot(x - 1, y) || this.Hot(x + 1, y) || (glow && this.rng.Range(100) < 30)) {
+            this.flag[i] = (byte)(this.flag[i] | 4); this.totLit = this.totLit + 1; this.ignites = this.ignites + 1;
+        }
+    }
+    bool LitAt(int x, int y) { if (x < 0 || x >= W || y < 0 || y >= H) { return false; } int i = y * W + x; return this.mat[i] == M.Lamp && (this.flag[i] & 4) != 0; }
+    public int CountLitIn(int x0, int y0, int w, int h) {
+        int n = 0;
+        for (int y = y0; y < y0 + h; y = y + 1) {
+            for (int x = x0; x < x0 + w; x = x + 1) {
+                if (x >= 0 && x < W && y >= 0 && y < H) { int i = y * W + x; if (this.mat[i] == M.Lamp && (this.flag[i] & 4) != 0) { n = n + 1; } }
+            }
+        }
+        return n;
+    }
+    public Sim Clone() {
+        Sim s = new Sim(1);
+        for (int i = 0; i < W * H; i = i + 1) { s.mat[i] = this.mat[i]; s.life[i] = this.life[i]; s.flag[i] = this.flag[i]; }
+        s.frame = this.frame;
+        return s;
+    }
+    public void CopyFrom(Sim o) {
+        for (int i = 0; i < W * H; i = i + 1) { this.mat[i] = o.mat[i]; this.life[i] = o.life[i]; this.flag[i] = o.flag[i]; this.stamp[i] = 0; }
+    }
+
+    void TorchCell(int x, int y, int i) {
+        int wn = this.NearIdx(x, y, M.Water);
+        if (wn >= 0 && this.rng.Range(100) < 30) { this.Set(wn, M.Steam); this.fizz = this.fizz + 1; }
+        if (y > 0 && this.mat[i - W] == M.Empty && this.rng.Range(10) < 5) {
+            this.Ignite(i - W, false, 18 + this.rng.Range(22));
+        }
+        // 炉芯也会点燃旁边的木头
+        if (this.At(x - 1, y) == M.Wood && this.rng.Range(1000) < 20) { this.Ignite(i - 1, true, 100); }
+        if (this.At(x + 1, y) == M.Wood && this.rng.Range(1000) < 20) { this.Ignite(i + 1, true, 100); }
+    }
+}

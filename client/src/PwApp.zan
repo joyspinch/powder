@@ -1,0 +1,691 @@
+using System;
+using System.IO;
+using System.Collections.Generic;
+using Gui;
+using Game.Foundation.Gui;
+using Kit;
+
+// 粉末工坊 v3：7 章 42 关物理谜题 + 每日挑战 + 带存档槽的自由沙盒 + 成就。
+public partial class PwApp : IGuiHostLoop {
+    public const string Version = "v3.0";
+    const int SMenu = 0; const int SSelect = 1; const int SPlay = 2; const int SGuide = 3; const int SAch = 4; const int SSettings = 5;
+    const int PBrief = 0; const int PRun = 1; const int PWin = 2; const int PFail = 3;
+
+    const int CBrass = 0xFFD9A441;
+    const int CBrassD = 0xFF8A6220;
+    const int CText = 0xFFF1E6D0;
+    const int CDim = 0xFF9A9286;
+    const int CGreen = 0xFF6FD18A;
+    const int CRed = 0xFFFF6A50;
+    const int CBlue = 0xFF7AB8FF;
+
+    const double BX = 20; const double BY = 78; const double CELL = 6;
+
+    int screen;
+    int phase;
+    double time;
+    double mx; double my;
+    bool clicked; bool lDown; bool rDown;
+    Kit.Fx fx;
+    Profile prof;
+    List<Level> levels;
+    Level sandbox;
+    List<Sim> previews;
+    int chapterSel;
+
+    // 对局
+    int li;               // >=0 关卡；-1 沙盒；-2 每日
+    Level lv;
+    Sim sim;
+    int[] used;
+    int tool;
+    int brush = 2;
+    bool simPaused;
+    bool fast;
+    double acc;
+    int frames;
+    double holdT;
+    double phaseT;
+    int resultStars;
+    string failWhy;
+    int lastGX = -999; int lastGY;
+    double sndPaint; double sndFire; double sndFizz;
+    bool newBest;
+    bool paused;
+    bool erasedOrUndo;
+    // 撤销
+    List<Sim> undoS;
+    List<int[]> undoU;
+    // 解法演示
+    bool replay;
+    bool autoRun;
+    int rk; int rsub; int rwait;
+    // 统计同步
+    int lbBoom; int lbFizz; int lbMelt; int lbDis; int lbGrow; int lbLit; int lbObs;
+    // 教学
+    int tutStep = -1;
+    double tutT;
+    // 每日
+    int dailyDay;
+    Level dailyLv;
+    int dailyPar;
+    // 沙盒存档槽
+    bool slotsOpen;
+    List<Sim> slotSims;
+    // 设置/确认
+    bool confirmReset;
+    int settingsFrom;
+    // 成就提示
+    List<int> achQ;
+    double achT;
+    int achShow = -1;
+
+    // 菜单背景
+    Sim menuSim;
+    double menuAcc;
+
+    string toast; double toastT;
+    string tour; int tourStep; double tourWait; bool tourDone;
+    KRng prng;
+    double screenT;
+    int lastScreen = -1;
+
+    public void Start(GuiHost h) {
+        if (Environment.GetEnvironmentVariable("KIT_GPU") != "1") { Canvas.SetBackend(0); }
+        Sfx.Init("zan-powder");
+        Aud.Init("zan-powder", 1);
+        this.fx = new Kit.Fx();
+        this.prng = new KRng(99);
+        this.levels = Level.All();
+        this.sandbox = Level.Sandbox();
+        this.tour = Environment.GetEnvironmentVariable("PW_TOUR");
+        bool testMode = (this.tour != null && this.tour != "") || Environment.GetEnvironmentVariable("PW_CHECK") == "1";
+        this.prof = new Profile(this.levels.Count, testMode ? Path.Combine(Path.GetTempPath(), "pw-test-save") : "");
+        this.undoS = new List<Sim>(); this.undoU = new List<int[]>();
+        this.achQ = new List<int>();
+        this.slotSims = new List<Sim>();
+        this.ApplyVolume();
+        Aud.StartMusic();
+        this.MakeMenuSim();
+        this.previews = new List<Sim>();
+        for (int i = 0; i < this.levels.Count; i = i + 1) { Sim s = new Sim(1); this.levels[i].Build(s); this.previews.Add(s); }
+        this.chapterSel = Math.Min(6, this.prof.lastLevel / 6);
+        if (this.tour != null && this.tour != "") {
+            this.prof.Reset();
+            for (int i = 0; i < 20; i = i + 1) { this.prof.stars[i] = i % 4 == 3 ? 2 : 3; }
+            this.prof.boom = 64; this.prof.fizz = 120; this.prof.melt = 1200; this.prof.dailyDone = 1; this.prof.dailyStreak = 2; this.prof.dailyBestStreak = 2;
+            this.prof.achBits = 0;
+            this.CheckAch(false);
+        }
+        if (Environment.GetEnvironmentVariable("PW_CHECK") == "1") { this.Check(); this.tourDone = true; h.RequestStop(); }
+        string dbg = Environment.GetEnvironmentVariable("PW_DBG");
+        if (dbg != null && dbg != "") {
+            // PW_DBG=关卡:帧,关卡:帧 … → /tmp/pwdbg/L<关>-<帧>.zpx
+            this.tour = "/tmp/pwdbg";
+            List<string> items = dbg.Split(',');
+            for (int k = 0; k < items.Count; k = k + 1) {
+                List<string> pr = items[k].Split(':');
+                int li0 = Convert.ToInt32(pr[0]); int fr0 = Convert.ToInt32(pr[1]);
+                this.RunSolution(li0, fr0 + 1, fr0);
+                this.phase = PRun; this.screenT = 1;
+                Canvas c = Snap.BeginOff(1280, 720);
+                this.Frame(c, 1280, 720);
+                Snap.EndOff("/tmp/pwdbg/L" + pr[0] + "-" + pr[1] + ".zpx", 1280, 720);
+            }
+            this.tourDone = true; h.RequestStop();
+        }
+        // 离屏巡演：不依赖窗口刷新（屏幕休眠时主循环可能不跑），在启动时同步跑完
+        if (this.tour != null && this.tour != "" && Snap.Offscreen()) {
+            int guard = 0;
+            while (!this.tourDone && guard < 20000) { this.Step(0.05); this.Tour(h, 0.05); guard = guard + 1; }
+            h.RequestStop();
+        }
+    }
+
+    void ApplyVolume() {
+        Sfx.sfxGain = 0.8 * this.prof.sfxVol;
+        Aud.SetMusicVolume(this.prof.musicVol);
+    }
+    bool Testing() { return this.tour != null && this.tour != ""; }
+    void Save() { if (!this.Testing()) { this.prof.Save(); } }
+
+    void MakeMenuSim() {
+        this.menuSim = new Sim(5);
+        Level d = new Level("", "", "");
+        d.Floor().R(M.Stone, 20, 60, 30, 3).R(M.Stone, 100, 50, 30, 3).R(M.Wood, 60, 74, 30, 10).R(M.Stone, 58, 70, 3, 14).R(M.Stone, 90, 70, 3, 14)
+         .R(M.Metal, 132, 30, 2, 54).R(M.Lamp, 129, 24, 8, 6);
+        d.Build(this.menuSim);
+        for (int i = 0; i < 240; i = i + 1) { this.MenuTick(); }
+    }
+    void MenuTick() {
+        Sim s = this.menuSim;
+        int f = s.frame;
+        if (f % 2 == 0) {
+            int ph = (f / 600) % 3;
+            if (ph == 0) { s.Put(32 + this.prng.Range(5), 2, M.Sand, false); }
+            else if (ph == 1) { s.Put(32 + this.prng.Range(5), 2, M.Powder, false); }
+            else { s.Put(32 + this.prng.Range(5), 2, M.Salt, false); }
+            s.Put(112 + this.prng.Range(5), 2, M.Water, false);
+        }
+        if (f % 600 == 590) { s.Put(75, 72, M.Fire, false); s.Put(30 + this.prng.Range(10), 55, M.Fire, false); s.Put(133, 83, M.Fire, false); }
+        if (f % 1200 == 1199) {
+            for (int i = 0; i < Sim.W * (Sim.H - 4); i = i + 1) {
+                int m = s.mat[i];
+                if (m != M.Wood && m != M.Stone && m != M.Metal && m != M.Lamp) { s.mat[i] = 0; }
+                if (m == M.Lamp) { s.flag[i] = 1; }
+            }
+        }
+        s.Step();
+    }
+
+    // ---------------- 关卡 ----------------
+    void Load(int idx) {
+        if (idx == -2) { this.LoadLv(this.dailyLv, -2); return; }
+        this.LoadLv(idx < 0 ? this.sandbox : this.levels[idx], idx);
+    }
+    void LoadLv(Level l, int idx) {
+        if (this.sim != null) { this.SyncStats(); }
+        this.li = idx;
+        this.lv = l;
+        this.sim = new Sim(1234 + idx);
+        this.prng = new KRng(777 + idx * 31);
+        this.lv.Build(this.sim);
+        this.lbBoom = 0; this.lbFizz = 0; this.lbMelt = 0; this.lbDis = 0; this.lbGrow = 0; this.lbLit = 0; this.lbObs = 0;
+        this.used = new int[this.lv.tools.Count];
+        this.tool = 0;
+        this.simPaused = false; this.paused = false; this.replay = false; this.slotsOpen = false;
+        this.frames = 0; this.holdT = 0; this.acc = 0; this.fast = false; this.erasedOrUndo = false;
+        this.phase = idx == -1 ? PRun : PBrief;
+        this.phaseT = 0;
+        this.SetScreen(SPlay);
+        this.lastGX = -999;
+        this.fx = new Kit.Fx();
+        this.undoS.Clear(); this.undoU.Clear();
+        for (int i = 0; i < this.lv.goals.Count; i = i + 1) { this.lv.goals[i].ok = false; this.lv.goals[i].have = 0; }
+        this.EvalGoals();
+        this.tutStep = -1;
+        if (idx >= 0) { this.prof.lastLevel = idx; this.chapterSel = idx / 6; }
+        Aud.Play("pop", 0.4);
+    }
+    void StartRun() {
+        this.phase = PRun;
+        if (this.li >= 0 && this.prof.tut[this.li] == 0 && this.TutCount(this.li) > 0 && !this.replay) { this.tutStep = 0; this.tutT = 0; }
+        Aud.Play("ok", 0.4);
+    }
+
+    void SetScreen(int s) { this.screen = s; this.screenT = 0; }
+
+    int Left(int t) { Tool tl = this.lv.tools[t]; return tl.budget < 0 ? 99999 : tl.budget - this.used[t]; }
+    int TotalBudget() { int s = 0; for (int i = 0; i < this.lv.tools.Count; i = i + 1) { if (this.lv.tools[i].budget > 0) { s = s + this.lv.tools[i].budget; } } return s; }
+    int TotalUsed() { int s = 0; for (int i = 0; i < this.used.Length; i = i + 1) { s = s + this.used[i]; } return s; }
+    int Par3() {
+        if (this.li == -2) { return this.dailyPar; }
+        if (this.lv.par3 > 0) { return this.lv.par3; }
+        return (int)(this.TotalBudget() * this.lv.s3);
+    }
+    int Par2() { return Math.Min(this.TotalBudget(), this.Par3() * 16 / 10); }
+    int StarsFor(int usedN) { if (usedN <= this.Par3()) { return 3; } if (usedN <= this.Par2()) { return 2; } return 1; }
+
+    // 画笔
+    void Paint(int gx, int gy, bool erase) {
+        int r = this.brush;
+        for (int dy = -r; dy <= r; dy = dy + 1) {
+            for (int dx = -r; dx <= r; dx = dx + 1) {
+                if (dx * dx + dy * dy > r * r + r) { continue; }
+                int x = gx + dx; int y = gy + dy;
+                if (x < 0 || x >= Sim.W || y < 0 || y >= Sim.H) { continue; }
+                int i = y * Sim.W + x;
+                if (erase) {
+                    if ((!this.sim.Fixed(i) || this.lv.sandbox) && this.sim.mat[i] != M.Empty && this.lv.CanPaint(x, y)) { this.sim.mat[i] = 0; this.sim.flag[i] = 0; this.sim.life[i] = 0; }
+                    continue;
+                }
+                if (this.tool < 0 || !this.lv.CanPaint(x, y) || this.sim.mat[i] != M.Empty) { continue; }
+                int m = this.lv.tools[this.tool].mat;
+                bool solid = M.Static(m);
+                int dens = solid ? 100 : (m == M.Fire ? 30 : 40);
+                if (this.prng.Range(100) >= dens) { continue; }
+                if (this.Left(this.tool) <= 0) { return; }
+                this.sim.Put(x, y, m, false);
+                this.used[this.tool] = this.used[this.tool] + 1;
+                this.prof.placed = this.prof.placed + 1;
+            }
+        }
+    }
+    void Stroke(int gx, int gy, bool erase) {
+        if (this.lastGX == -999) { this.Paint(gx, gy, erase); }
+        else {
+            int dx = gx - this.lastGX; int dy = gy - this.lastGY;
+            int ax = dx < 0 ? -dx : dx; int ay = dy < 0 ? -dy : dy;
+            int n = Math.Max(Math.Max(ax, ay), 1);
+            int stepN = Math.Max(1, this.brush);
+            for (int k = 0; k <= n; k = k + stepN) { this.Paint(this.lastGX + dx * k / n, this.lastGY + dy * k / n, erase); }
+            this.Paint(gx, gy, erase);
+        }
+        this.lastGX = gx; this.lastGY = gy;
+        if (this.sndPaint <= 0) {
+            this.sndPaint = 0.09;
+            int m = this.tool >= 0 ? this.lv.tools[this.tool].mat : 0;
+            if (erase) { Aud.Play("key", 0.25); }
+            else if (M.Liquid(m)) { Aud.Play("pop", 0.12); }
+            else if (m == M.Fire) { Aud.Play("fizz", 0.2); }
+            else { Aud.Play("key", 0.22); }
+        }
+    }
+
+    void PushUndo() {
+        this.undoS.Add(this.sim.Clone());
+        int[] u = new int[this.used.Length];
+        for (int i = 0; i < u.Length; i = i + 1) { u[i] = this.used[i]; }
+        this.undoU.Add(u);
+        if (this.undoS.Count > 12) { this.undoS.RemoveAt(0); this.undoU.RemoveAt(0); }
+    }
+    void Undo() {
+        if (this.undoS.Count == 0 || this.phase != PRun || this.replay) { Aud.Play("err", 0.3); return; }
+        int k = this.undoS.Count - 1;
+        this.sim.CopyFrom(this.undoS[k]);
+        int[] u = this.undoU[k];
+        for (int i = 0; i < u.Length && i < this.used.Length; i = i + 1) { this.used[i] = u[i]; }
+        this.undoS.RemoveAt(k); this.undoU.RemoveAt(k);
+        this.erasedOrUndo = true;
+        this.holdT = 0;
+        this.EvalGoals();
+        Aud.Play("link", 0.4);
+        this.Toast("已撤销上一笔（材料退回）");
+    }
+
+    void EvalGoals() {
+        Sim s = this.sim;
+        for (int i = 0; i < this.lv.goals.Count; i = i + 1) {
+            Goal g = this.lv.goals[i];
+            if (g.kind == 0) { g.have = s.CountIn(g.mat, g.x, g.y, g.w, g.h); g.ok = g.have >= g.need; }
+            else if (g.kind == 1) { g.have = s.CountIn(M.Wood, g.x, g.y, g.w, g.h) + s.CountBurningIn(g.x, g.y, g.w, g.h); g.ok = g.have <= g.need; }
+            else if (g.kind == 2) { g.have = s.CountIn(g.mat, g.x, g.y, g.w, g.h); g.ok = g.have <= g.need; }
+            else if (g.kind == 3) { g.have = s.CountIn(g.mat, g.x, g.y, g.w, g.h); g.ok = g.have >= g.need; }
+            else if (g.kind == 4) { g.have = this.frames / 60; g.ok = g.have >= g.need; }
+            else if (g.kind == 5) { g.have = s.CountLitIn(g.x, g.y, g.w, g.h); g.ok = g.have >= g.need; }
+            else if (g.kind == 6) { g.have = s.CountIn(g.mat, g.x, g.y, g.w, g.h); g.ok = g.have <= g.need; }
+            else if (g.kind == 7) { g.have = this.frames / 60; g.ok = g.have <= g.need; }
+        }
+    }
+
+    void ReplayFeed() {
+        int[] s = this.lv.solution;
+        if (this.rk + 5 < s.Length + 0 && this.rwait < 0) {
+            int m = s[this.rk];
+            for (int t = 0; t < this.lv.tools.Count; t = t + 1) { if (this.lv.tools[t].mat == m) { this.tool = t; } }
+            this.brush = s[this.rk + 3];
+            this.Paint(s[this.rk + 1], s[this.rk + 2], false);
+            this.mx = BX + (s[this.rk + 1] + 0.5) * CELL; this.my = BY + (s[this.rk + 2] + 0.5) * CELL;
+            this.rsub = this.rsub + 1;
+            if (this.rsub >= s[this.rk + 4]) { this.rwait = s[this.rk + 5]; this.rsub = 0; }
+        } else if (this.rwait >= 0) {
+            this.rwait = this.rwait - 1;
+            if (this.rwait < 0) { this.rk = this.rk + 6; }
+        }
+    }
+
+    void SimStep() {
+        if ((this.replay || this.autoRun) && this.phase == PRun) { this.ReplayFeed(); }
+        this.sim.Step();
+        this.frames = this.frames + 1;
+        if (this.sim.booms > 0) {
+            double x = BX + this.sim.boomX * CELL; double y = BY + this.sim.boomY * CELL;
+            Aud.Play("boom", 0.8);
+            this.fx.Shake(10);
+            this.fx.Burst(x, y, 30, 0xFFFFB040, 360, 5);
+            this.fx.Flash(0xFFFFC060, 0.35);
+        }
+        if (this.sim.fizz > 0 && this.sndFizz <= 0) { Aud.Play("fizz", 0.3); this.sndFizz = 0.25; }
+        if (this.sim.ignites > 0 && this.sndFire <= 0) { Aud.Play("noise", 0.18); this.sndFire = 0.35; }
+        if (this.frames % 300 == 0) { this.SyncStats(); }
+        if (this.lv.sandbox || this.phase != PRun) { return; }
+        if (this.frames % 6 == 0) {
+            this.EvalGoals();
+            bool all = true;
+            for (int i = 0; i < this.lv.goals.Count; i = i + 1) {
+                Goal g = this.lv.goals[i];
+                if (g.Constraint() && !g.ok) {
+                    if (g.kind == 7) { this.Fail("超过时限：" + g.text); }
+                    else if (g.kind == 6) { this.Fail(g.text + "：被越界了"); }
+                    else { this.Fail(g.text + " 未能保住"); }
+                    return;
+                }
+                if (!g.ok) { all = false; }
+            }
+            if (all) { this.holdT = this.holdT + 0.1; } else { this.holdT = 0; }
+            if (this.holdT >= 1.0) { this.Win(); }
+        }
+    }
+
+    void SyncStats() {
+        Sim s = this.sim;
+        this.prof.boom = this.prof.boom + (s.totBoom - this.lbBoom); this.lbBoom = s.totBoom;
+        this.prof.fizz = this.prof.fizz + (s.totFizz - this.lbFizz); this.lbFizz = s.totFizz;
+        this.prof.melt = this.prof.melt + (s.totMelt - this.lbMelt); this.lbMelt = s.totMelt;
+        this.prof.dissolve = this.prof.dissolve + (s.totDissolve - this.lbDis); this.lbDis = s.totDissolve;
+        this.prof.grow = this.prof.grow + (s.totGrow - this.lbGrow); this.lbGrow = s.totGrow;
+        this.prof.lit = this.prof.lit + (s.totLit - this.lbLit); this.lbLit = s.totLit;
+        this.prof.obsidian = this.prof.obsidian + (s.totObsidian - this.lbObs); this.lbObs = s.totObsidian;
+        this.CheckAch(true);
+    }
+
+    void CheckAch(bool notify) {
+        for (int a = 0; a < Ach.Count(); a = a + 1) {
+            if (this.prof.Has(a)) { continue; }
+            if (Ach.Progress(this.prof, a) >= Ach.Target(a)) {
+                this.prof.achBits = this.prof.achBits | (1L << a);
+                if (notify) { this.achQ.Add(a); }
+            }
+        }
+    }
+
+    void Win() {
+        this.phase = PWin; this.phaseT = 0;
+        this.SyncStats();
+        if (this.replay) {
+            this.prof.replays = this.prof.replays + 1;
+            this.resultStars = 0; this.newBest = false;
+            this.CheckAch(true);
+            this.Save();
+            Aud.Play("ok", 0.6);
+            return;
+        }
+        int u = this.TotalUsed();
+        this.resultStars = this.StarsFor(u);
+        if (this.li >= 0) {
+            this.newBest = this.resultStars > this.prof.stars[this.li];
+            if (this.newBest) { this.prof.stars[this.li] = this.resultStars; }
+            if (this.prof.bestUsed[this.li] == 0 || u < this.prof.bestUsed[this.li]) { this.prof.bestUsed[this.li] = u; }
+            if (this.frames < 600) { this.prof.fastClear = 1; }
+            if (u * 2 <= this.Par3()) { this.prof.lean = 1; }
+        } else if (this.li == -2) {
+            int day = this.dailyDay;
+            if (this.prof.dailyLast != day) {
+                this.prof.dailyStreak = this.prof.dailyLast == day - 1 ? this.prof.dailyStreak + 1 : 1;
+                this.prof.dailyLast = day;
+                this.prof.dailyDone = this.prof.dailyDone + 1;
+                if (this.prof.dailyStreak > this.prof.dailyBestStreak) { this.prof.dailyBestStreak = this.prof.dailyStreak; }
+            }
+            this.newBest = this.resultStars > this.prof.st.GetInt("dstar" + Convert.ToString(day), 0);
+            if (this.newBest) { this.prof.st.SetInt("dstar" + Convert.ToString(day), this.resultStars); }
+        }
+        this.CheckAch(true);
+        this.Save();
+        Aud.Play("big", 0.7);
+        this.fx.Confetti(470, 720, 120, 800);
+    }
+    void Fail(string why) {
+        this.phase = PFail; this.phaseT = 0; this.failWhy = why;
+        this.SyncStats();
+        if (this.li >= 0 && !this.replay) { this.prof.tried[this.li] = 1; this.Save(); }
+        Aud.Play("fail", 0.7);
+        this.fx.Shake(6);
+    }
+
+    bool ReplayUnlocked() {
+        if (this.li == -2) { return true; }
+        if (this.li < 0) { return false; }
+        return this.prof.tried[this.li] == 1 || this.prof.stars[this.li] > 0;
+    }
+    void StartReplay() {
+        int idx = this.li;
+        this.Load(idx);
+        this.replay = true; this.rk = 0; this.rsub = 0; this.rwait = -1;
+        this.phase = PRun;
+        this.Toast("解法演示：看看参考做法（不计成绩）");
+    }
+
+    // ---------------- 每日 ----------------
+    void PrepareDaily() {
+        int day = Daily.Today();
+        string fixedDay = Environment.GetEnvironmentVariable("PW_DAY");
+        if (fixedDay != null && fixedDay != "") { day = Convert.ToInt32(fixedDay); }
+        if (this.dailyLv != null && this.dailyDay == day) { return; }
+        this.dailyDay = day;
+        int[] tries = new int[1];
+        int used0 = 0;
+        this.dailyLv = this.VerifiedDaily(day, tries, out used0);
+        this.dailyPar = Math.Max(10, used0 * 115 / 100);
+    }
+    Level VerifiedDaily(int day, int[] tries, out int usedRef) {
+        usedRef = 0;
+        for (int a = 0; a < 8; a = a + 1) {
+            Level l = Daily.Make(day, a);
+            tries[0] = a + 1;
+            if (this.RunSolutionLv(l, -2, 60 * 120, 0)) { usedRef = this.TotalUsed(); return Daily.Make(day, a); }
+        }
+        Level f = Daily.Make(day, 0);
+        usedRef = this.TotalBudget() / 2;
+        return f;
+    }
+
+    // ---------------- 主循环 ----------------
+    public void Event(GuiHost h, int kind, int code) {
+        if (kind == 2 && code == 0) {
+            if (this.screen == SPlay && this.tutStep >= 0 && this.TutInfo()) { this.AdvanceTut(); return; }
+            this.clicked = true; this.lDown = true;
+            if (this.screen == SPlay && this.phase == PRun && !this.paused && !this.replay && this.OverBoard()) { this.PushUndo(); }
+        }
+        if (kind == 2 && code == 1) {
+            this.rDown = true;
+            if (this.screen == SPlay && this.phase == PRun && !this.paused && !this.replay && this.OverBoard()) { this.PushUndo(); this.erasedOrUndo = true; }
+        }
+        if (kind == 3 && code == 0) { this.lDown = false; this.lastGX = -999; }
+        if (kind == 3 && code == 1) { this.rDown = false; this.lastGX = -999; }
+        if (kind != 4) { return; }
+        if (code == 27) { this.Back(); return; }
+        if (this.screen != SPlay || this.paused || this.slotsOpen) { return; }
+        if (this.phase == PBrief && (code == 13 || code == 32)) { this.StartRun(); return; }
+        if (code == 82) { this.Load(this.li); return; }
+        if (this.phase != PRun) { return; }
+        if (code == 32) { this.simPaused = !this.simPaused; return; }
+        if (code == 90) { this.Undo(); return; }
+        if (code == 219) { this.brush = Math.Max(1, this.brush - 1); return; }
+        if (code == 221) { this.brush = Math.Min(5, this.brush + 1); return; }
+        if (code == 69) { this.tool = -1; return; }
+        if (code == 70) { this.fast = !this.fast; return; }
+        if (code >= 49 && code <= 57) { int t = code - 49; if (t < this.lv.tools.Count) { this.tool = t; Aud.Play("key", 0.3); } }
+        if (code == 48 && this.lv.tools.Count >= 10) { this.tool = 9; }
+    }
+    bool OverBoard() { return this.mx >= BX && this.mx < BX + Sim.W * CELL && this.my >= BY && this.my < BY + Sim.H * CELL; }
+
+    void Back() {
+        Sfx.Button();
+        if (this.screen == SPlay) {
+            if (this.slotsOpen) { this.slotsOpen = false; return; }
+            if (this.phase == PRun || this.phase == PBrief) { this.paused = !this.paused; return; }
+            this.SetScreen(this.li == -1 || this.li == -2 ? SMenu : SSelect);
+            return;
+        }
+        if (this.screen == SSettings) {
+            if (this.confirmReset) { this.confirmReset = false; return; }
+            this.SetScreen(this.settingsFrom);
+            return;
+        }
+        if (this.screen != SMenu) { this.SetScreen(SMenu); }
+    }
+
+    public void FixedUpdate(GuiHost h, int dt) { }
+
+    public void Update(GuiHost h, int dms) {
+        double dt = Math.Min(0.05, Math.Max(0.001, dms / 1000.0));
+        if (!this.replay) { this.mx = G.MouseX(h.MouseX()); this.my = G.MouseY(h.MouseY()); }
+        this.Step(dt);
+        if (this.tour != null && this.tour != "") { this.Tour(h, dt); }
+    }
+
+    void Step(double dt) {
+        this.time = this.time + dt;
+        this.screenT = this.screenT + dt;
+        this.fx.Update(dt);
+        this.phaseT = this.phaseT + dt;
+        this.tutT = this.tutT + dt;
+        if (this.toastT > 0) { this.toastT = this.toastT - dt; }
+        this.UpdateAchToast(dt);
+        this.sndPaint = this.sndPaint - dt; this.sndFire = this.sndFire - dt; this.sndFizz = this.sndFizz - dt;
+        if (this.screen == SMenu) {
+            this.menuAcc = this.menuAcc + dt;
+            while (this.menuAcc > 1.0 / 60) { this.menuAcc = this.menuAcc - 1.0 / 60; this.MenuTick(); }
+            return;
+        }
+        if (this.screen != SPlay) { return; }
+        if (this.phase == PBrief || this.paused || this.slotsOpen) { return; }
+        // 画笔
+        if ((this.lDown || this.rDown) && this.phase == PRun && !this.replay) {
+            int gx = (int)Math.Floor((this.mx - BX) / CELL); int gy = (int)Math.Floor((this.my - BY) / CELL);
+            if (gx >= 0 && gx < Sim.W && gy >= 0 && gy < Sim.H) { this.Stroke(gx, gy, this.rDown || this.tool < 0); }
+            else { this.lastGX = -999; }
+        }
+        this.UpdateTut();
+        if (this.simPaused && this.phase == PRun) { return; }
+        this.acc = this.acc + dt;
+        int n = 0;
+        int mult = this.fast ? 3 : 1;
+        while (this.acc > 1.0 / 60 && n < 3) {
+            this.acc = this.acc - 1.0 / 60;
+            for (int k = 0; k < mult && this.phase != PWin && this.phase != PFail; k = k + 1) { this.SimStep(); }
+            n = n + 1;
+        }
+        if (n == 3) { this.acc = 0; }
+    }
+
+    void UpdateAchToast(double dt) {
+        if (this.achShow >= 0) {
+            this.achT = this.achT + dt;
+            if (this.achT > 3.2) { this.achShow = -1; }
+        } else if (this.achQ.Count > 0) {
+            this.achShow = this.achQ[0]; this.achQ.RemoveAt(0); this.achT = 0;
+            Aud.Play("coin", 0.6);
+        }
+    }
+
+    // ---------------- 沙盒存档槽 ----------------
+    void SaveSlot(int n) {
+        byte[] d = new byte[Sim.W * Sim.H * 2];
+        for (int i = 0; i < Sim.W * Sim.H; i = i + 1) {
+            int m = this.sim.mat[i];
+            if (m == M.Fire || m == M.Smoke || m == M.Steam) { m = 0; }
+            d[i] = (byte)m; d[Sim.W * Sim.H + i] = (byte)(this.sim.flag[i] & 4);
+        }
+        string p = this.prof.st.SlotPath(n);
+        if (!this.Testing()) { File.WriteAllBytes(p + ".tmp", d); File.Move(p + ".tmp", p); }
+        this.prof.savedSandbox = 1;
+        this.CheckAch(true);
+        this.Save();
+        this.RefreshSlots();
+        if (this.Testing()) { this.slotSims[n] = this.sim.Clone(); }
+        Aud.Play("ok", 0.5);
+        this.Toast("已保存到存档槽 " + Convert.ToString(n + 1));
+    }
+    void LoadSlot(int n) {
+        Sim s = this.slotSims[n];
+        if (s == null) { return; }
+        this.PushUndo();
+        this.sim.CopyFrom(s);
+        this.slotsOpen = false;
+        Aud.Play("ok", 0.5);
+        this.Toast("已读取存档槽 " + Convert.ToString(n + 1));
+    }
+    void RefreshSlots() {
+        if (this.Testing() && this.slotSims.Count == 4) { return; }
+        this.slotSims.Clear();
+        for (int n = 0; n < 4; n = n + 1) {
+            string p = this.prof.st.SlotPath(n);
+            Sim s = null;
+            if (File.Exists(p)) {
+                byte[] d = File.ReadAllBytes(p);
+                if (d.Length == Sim.W * Sim.H * 2) {
+                    s = new Sim(1);
+                    for (int i = 0; i < Sim.W * Sim.H; i = i + 1) {
+                        int m = d[i];
+                        if (m >= M.Count) { m = 0; }
+                        s.mat[i] = (byte)m; s.flag[i] = (byte)(d[Sim.W * Sim.H + i] & 4);
+                    }
+                }
+            }
+            this.slotSims.Add(s);
+        }
+    }
+    void ClearSandbox() {
+        this.PushUndo();
+        Sim s = new Sim(7);
+        this.sandbox.Build(s);
+        this.sim.CopyFrom(s);
+        Aud.Play("noise", 0.4);
+    }
+
+    public void Stop(GuiHost h) { if (this.sim != null) { this.SyncStats(); } this.Save(); }
+
+    // ---------------- 参考解验证 ----------------
+    bool RunSolution(int idx, int maxFrames, int stopAt) { return this.RunSolutionLv(idx < 0 ? this.sandbox : this.levels[idx], idx, maxFrames, stopAt); }
+    bool RunSolutionLv(Level l, int idx, int maxFrames, int stopAt) {
+        this.LoadLv(l, idx);
+        this.phase = PRun;
+        this.autoRun = true; this.rk = 0; this.rsub = 0; this.rwait = -1;
+        bool res = false;
+        for (int f = 0; f < maxFrames; f = f + 1) {
+            if (stopAt > 0 && f >= stopAt) { break; }
+            this.SimStep();
+            if (this.phase != PRun) { res = this.phase == PWin; break; }
+        }
+        this.autoRun = false;
+        return res;
+    }
+    void Check() {
+        string parOut = "";
+        int pass = 0; int idleBad = 0; int star3 = 0;
+        long t0 = DateTime.GetCurrentUnixMilliseconds();
+        for (int i = 0; i < this.levels.Count; i = i + 1) {
+            int[] keep = this.levels[i].solution;
+            this.levels[i].solution = new int[0];
+            bool idle = this.RunSolution(i, 60 * 150, 0);
+            this.levels[i].solution = keep;
+            if (idle) { idleBad = idleBad + 1; }
+            bool ok = this.RunSolution(i, 60 * 150, 0);
+            int u = this.TotalUsed();
+            string g = "";
+            for (int j = 0; j < this.lv.goals.Count; j = j + 1) { g = g + " [" + this.lv.goals[j].text + " " + Convert.ToString(this.lv.goals[j].have) + "/" + Convert.ToString(this.lv.goals[j].need) + "]"; }
+            int par = Math.Max(10, (u * 115 + 99) / 100);
+            parOut = parOut + Convert.ToString(par) + (i + 1 < this.levels.Count ? ", " : "");
+            bool three = this.lv.par3 > 0 && u <= this.lv.par3;
+            if (ok) { pass = pass + 1; }
+            if (ok && three) { star3 = star3 + 1; }
+            bool overBudget = false;
+            for (int t = 0; t < this.lv.tools.Count; t = t + 1) { if (this.lv.tools[t].budget >= 0 && this.used[t] >= this.lv.tools[t].budget) { overBudget = true; } }
+            Console.WriteLine("L" + Convert.ToString(i + 1) + " " + Convert.ToString(i / 6 + 1) + "-" + Convert.ToString(i % 6 + 1) + " " + this.lv.name + " " + (ok ? "PASS" : (this.phase == PFail ? "FAIL(" + this.failWhy + ")" : "TIMEOUT")) + (idle ? " !!IDLE-PASS" : "") + (overBudget ? " (用尽预算)" : "") + " t=" + Convert.ToString(this.frames / 60) + "s used=" + Convert.ToString(u) + "/" + Convert.ToString(this.TotalBudget()) + " par3=" + Convert.ToString(this.lv.par3) + (three ? " 3★" : "") + g);
+        }
+        Console.WriteLine("SUMMARY levels=" + Convert.ToString(this.levels.Count) + " pass=" + Convert.ToString(pass) + " idleFail=" + Convert.ToString(this.levels.Count - idleBad) + " ref3star=" + Convert.ToString(star3) + " ms=" + Convert.ToString(DateTime.GetCurrentUnixMilliseconds() - t0));
+        Console.WriteLine("PARS " + parOut);
+        // 每日生成器：连续 60 天
+        int firstOk = 0; int anyOk = 0; int tpl = 0;
+        int[] perT = new int[8];
+        for (int d = 0; d < 60; d = d + 1) {
+            int day = 20500 + d;
+            bool got = false;
+            for (int a = 0; a < 8 && !got; a = a + 1) {
+                Level l = Daily.Make(day, a);
+                bool okd = this.RunSolutionLv(l, -2, 60 * 120, 0);
+                if (!okd && d < 16) {
+                    string gg = "";
+                    for (int j = 0; j < this.lv.goals.Count; j = j + 1) { gg = gg + " [" + this.lv.goals[j].text + " " + Convert.ToString(this.lv.goals[j].have) + "/" + Convert.ToString(this.lv.goals[j].need) + "]"; }
+                    Console.WriteLine("  daily-miss day=" + Convert.ToString(day) + " try=" + Convert.ToString(a) + " " + l.name + " used=" + Convert.ToString(this.TotalUsed()) + "/" + Convert.ToString(this.TotalBudget()) + gg);
+                }
+                if (okd) {
+                    got = true; anyOk = anyOk + 1;
+                    if (a == 0) { firstOk = firstOk + 1; }
+                    perT[l.chapter] = perT[l.chapter] + 1;
+                }
+            }
+        }
+        string pt = "";
+        for (int t = 0; t < 8; t = t + 1) { pt = pt + " " + Daily.TemplateNames()[t] + "=" + Convert.ToString(perT[t]); }
+        Console.WriteLine("DAILY days=60 solvable=" + Convert.ToString(anyOk) + " firstTry=" + Convert.ToString(firstOk) + pt);
+    }
+}
+
+public class PwMain {
+    static void Main() {
+        GuiHost host = new GuiHost("粉末工坊", 1280, 720, 16);
+        host.Run(new PwApp());
+    }
+}
