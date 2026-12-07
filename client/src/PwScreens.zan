@@ -5,11 +5,13 @@ using Kit;
 
 // 局外界面：封面、选关、图鉴、成就、设置、沙盒存档槽、巡演。
 public partial class PwApp {
-    public void Render(GuiHost h, Canvas c, double alpha) { this.Frame(c, h.StageWidth(), h.StageHeight()); }
+    public void Render(Game.Foundation.Gui.GuiHost h, Canvas c, double alpha) { this.Frame(c, h.StageWidth(), h.StageHeight()); }
 
     void Frame(Canvas c, int sw, int sh) {
         G.Begin(c, sw, sh);
-        Ui.Begin(this.mx, this.my, this.clicked, false, this.time);
+        bool click = this.clicked;
+        bool picking = Tr.NeedsPick() || this.langOpen;
+        Ui.Begin(this.mx, this.my, picking ? false : click, false, this.time);
         this.clicked = false;
         G.tx = G.tx + this.fx.shakeX * G.k; G.ty = G.ty + this.fx.shakeY * G.k;
         G.VGrad(-G.ox, -G.oy, G.stageW, G.stageH, 0xFF2A2522, 0xFF141110);
@@ -26,6 +28,27 @@ public partial class PwApp {
         this.fx.DrawFlash();
         // 界面切换淡入
         if (this.screenT < 0.18) { G.Rect(-G.ox, -G.oy, G.stageW, G.stageH, G.A(0xFF141110, 1 - this.screenT / 0.18)); }
+        if (picking) {
+            G.tx = G.tx - this.fx.shakeX * G.k; G.ty = G.ty - this.fx.shakeY * G.k;
+            Ui.clicked = click;
+            this.DrawLangPick();
+        }
+    }
+
+    // 语言选择层：首次启动 / 设置页
+    void DrawLangPick() {
+        Ui.Dim(0.6);
+        double w = 860; double h = 460;
+        double x = 640 - w / 2; double y = 360 - h / 2;
+        PwApp.Plate(x, y, w, h, "");
+        PwApp.TextCF(640, y + 40, Tr.T("lang.title", "选择语言"), CBrass, 28, true, w - 80);
+        G.TextC(640, y + 76, "Language · 言語 · 언어 · Язык · Idioma · Sprache · ภาษา", CDim, 13, false);
+        if (Tr.Picker(x + 40, y + 104, w - 80, 4 * 54 + 3 * 10)) { this.Relocalize(); Aud.Play("pop", 0.4); }
+        bool first = Tr.NeedsPick();
+        if (this.Btn(640 - 110, y + h - 70, 220, 48, first ? Tr.T("lang.ok", "确定") : Tr.T("lang.done", "完成"), 0xFFB8782A, true, 18)) {
+            if (first) { Tr.Set(Tr.Code()); }
+            this.langOpen = false;
+        }
     }
 
     int ContinueLevel() {
@@ -44,37 +67,39 @@ public partial class PwApp {
         // 标题
         double bob = Math.Sin(this.time * 1.4) * 3;
         G.Glow(250, 118, 260, 0xFF6A4A1A, 90);
-        G.Text(64, 62 + bob, "粉末工坊", 0xB0000000, 82, true);
-        G.Text(60, 56 + bob, "粉末工坊", CBrass, 82, true);
-        G.TextL(64, 168, "P O W D E R   W O R K S H O P", 0xFFB89A6A, 15, true);
+        string title = Tr.T("app.title", "粉末工坊");
+        double tfs = Tr.Fit(title, 470, 82, 40);
+        G.Text(64, 62 + bob + (82 - tfs) * 0.5, title, 0xB0000000, tfs, true);
+        G.Text(60, 56 + bob + (82 - tfs) * 0.5, title, CBrass, tfs, true);
+        if (Tr.IsZh() || Tr.Code() == "zh-Hant") { G.TextL(64, 168, "P O W D E R   W O R K S H O P", 0xFFB89A6A, 15, true); }
         G.RRect(400, 156, 64, 24, 12, 0xFF5A4A30);
         G.TextC(432, 168, Version, 0xFFFFE6A0, 13, true);
-        G.TextL(64, 200, "沙、水、火、冰、酸、熔岩……用物理规则解谜", CText, 16, false);
+        PwApp.TextLF(64, 200, Tr.T("menu.tagline", "沙、水、火、冰、酸、熔岩……用物理规则解谜"), CText, 16, false, 480);
         // 按钮
         int cl = this.ContinueLevel();
         double x = 64; double y = 240; double w = 300;
         bool fresh = this.prof.TotalStars() == 0;
-        string cont = fresh ? "开始游戏" : "继续游戏";
+        string cont = fresh ? Tr.T("menu.start", "开始游戏") : Tr.T("menu.continue", "继续游戏");
         if (this.Btn(x, y, w, 58, cont, 0xFFB8782A, true, 22)) { this.Load(cl); return; }
-        G.TextL(x + w + 14, y + 29, Convert.ToString(cl / 6 + 1) + "-" + Convert.ToString(cl % 6 + 1) + " " + this.levels[cl].name, 0xFFFFE6A0, 14, true);
-        if (this.Btn(x, y + 70, w, 48, "选择关卡", 0xFF6A5030, true, 18)) { this.SetScreen(SSelect); }
+        PwApp.TextLF(x + w + 14, y + 29, Convert.ToString(cl / 6 + 1) + "-" + Convert.ToString(cl % 6 + 1) + " " + this.levels[cl].name, 0xFFFFE6A0, 14, true, 180);
+        if (this.Btn(x, y + 70, w, 48, Tr.T("menu.select", "选择关卡"), 0xFF6A5030, true, 18)) { this.SetScreen(SSelect); }
         bool doneToday = this.prof.dailyLast == Daily.Today();
-        if (this.Btn(x, y + 128, w, 48, "每日挑战", 0xFF2E6A8A, true, 18)) { this.PrepareDaily(); this.Load(-2); return; }
-        G.TextL(x + w + 14, y + 152, doneToday ? "今日已完成 ✓" : ("连续 " + Convert.ToString(this.prof.dailyStreak) + " 天"), doneToday ? CGreen : 0xFFBFE0F0, 14, true);
-        if (this.Btn(x, y + 186, w, 48, "自由沙盒", 0xFF3F6A5A, true, 18)) { this.Load(-1); return; }
-        if (this.Btn(x, y + 244, 145, 44, "成就", 0xFF5A4E3A, true, 16)) { this.SetScreen(SAch); }
-        if (this.Btn(x + 155, y + 244, 145, 44, "材料图鉴", 0xFF5A4E3A, true, 16)) { this.SetScreen(SGuide); }
-        if (this.Btn(x, y + 298, 300, 44, "设置", 0xFF4A4E56, true, 16)) { this.settingsFrom = SMenu; this.SetScreen(SSettings); }
+        if (this.Btn(x, y + 128, w, 48, Tr.T("menu.daily", "每日挑战"), 0xFF2E6A8A, true, 18)) { this.PrepareDaily(); this.Load(-2); return; }
+        PwApp.TextLF(x + w + 14, y + 152, doneToday ? Tr.T("menu.daily_done", "今日已完成 ✓") : Tr.F("menu.daily_streak", "连续 {0} 天", Convert.ToString(this.prof.dailyStreak)), doneToday ? CGreen : 0xFFBFE0F0, 14, true, 180);
+        if (this.Btn(x, y + 186, w, 48, Tr.T("menu.sandbox", "自由沙盒"), 0xFF3F6A5A, true, 18)) { this.Load(-1); return; }
+        if (this.Btn(x, y + 244, 145, 44, Tr.T("menu.ach", "成就"), 0xFF5A4E3A, true, 16)) { this.SetScreen(SAch); }
+        if (this.Btn(x + 155, y + 244, 145, 44, Tr.T("menu.guide", "材料图鉴"), 0xFF5A4E3A, true, 16)) { this.SetScreen(SGuide); }
+        if (this.Btn(x, y + 298, 300, 44, Tr.T("btn.settings", "设置"), 0xFF4A4E56, true, 16)) { this.settingsFrom = SMenu; this.SetScreen(SSettings); }
         // 档案条
         int achN = 0; for (int a = 0; a < Ach.Count(); a = a + 1) { if (this.prof.Has(a)) { achN = achN + 1; } }
-        G.RRect(64, 652, 470, 40, 20, 0xC0000000);
+        G.RRect(64, 652, 500, 40, 20, 0xC0000000);
         G.TextL(84, 672, "★ " + Convert.ToString(this.prof.TotalStars()) + " / " + Convert.ToString(this.levels.Count * 3), 0xFFFFD45C, 17, true);
-        G.TextL(210, 672, "成就 " + Convert.ToString(achN) + " / " + Convert.ToString(Ach.Count()), CText, 15, false);
-        G.TextL(330, 672, "累计投放 " + Convert.ToString((int)this.prof.placed) + " 格", CDim, 14, false);
+        PwApp.TextLF(200, 672, Tr.F("menu.ach_count", "成就 {0} / {1}", Convert.ToString(achN), Convert.ToString(Ach.Count())), CText, 15, false, 140);
+        PwApp.TextLF(350, 672, Tr.F("menu.placed", "累计投放 {0} 格", Convert.ToString((int)this.prof.placed)), CDim, 14, false, 200);
     }
 
     void DrawSelect() {
-        G.TextL(40, 46, "选择关卡", CBrass, 34, true);
+        PwApp.TextLF(40, 46, Tr.T("menu.select", "选择关卡"), CBrass, 34, true, 900);
         G.TextR(1240, 46, "★ " + Convert.ToString(this.prof.TotalStars()) + " / " + Convert.ToString(this.levels.Count * 3), 0xFFFFD45C, 22, true);
         string[] cn = Level.ChapterNames(); string[] cd = Level.ChapterDesc(); int[] req = Level.ChapterStars();
         for (int c = 0; c < 7; c = c + 1) {
@@ -87,16 +112,16 @@ public partial class PwApp {
             double ox = sel ? 8 : 0;
             G.Circle(x + ox + 34, y + 36, 20, open ? 0xFF8A6220 : 0xFF3A3632);
             G.TextC(x + ox + 34, y + 37, Convert.ToString(c + 1), open ? 0xFFFFF0C8 : 0xFF6A645C, 20, true);
-            G.TextL(x + ox + 64, y + 24, cn[c], open ? CText : 0xFF6A645C, 18, true);
+            PwApp.TextLF(x + ox + 64, y + 24, cn[c], open ? CText : 0xFF6A645C, 18, true, open ? w - 136 : w - 76);
             if (open) {
-                G.TextL(x + ox + 64, y + 50, cd[c], CDim, 12, false);
+                PwApp.TextLF(x + ox + 64, y + 50, cd[c], CDim, Math.Max(10, Tr.Fit(cd[c], w - 76 - ox, 12, 10)), false, w - 76 - ox);
                 G.TextR(x + ox + w - 14, y + 24, Convert.ToString(this.prof.ChapterStars(c)) + "/18★", 0xFFFFD45C, 13, true);
             } else {
-                G.TextL(x + ox + 64, y + 50, "需要 " + Convert.ToString(req[c]) + " ★ 并通关上一章任一关", 0xFF8A7A6A, 12, false);
+                PwApp.TextLF(x + ox + 64, y + 50, Tr.F("sel.need", "需要 {0} ★ 并通关上一章任一关", Convert.ToString(req[c])), 0xFF8A7A6A, 12, false, w - 76 - ox);
             }
             if (hov && Ui.clicked) {
                 Ui.clicked = false;
-                if (open) { this.chapterSel = c; Sfx.Button(); } else { Aud.Play("err", 0.3); this.Toast("还差 " + Convert.ToString(Math.Max(0, req[c] - this.prof.TotalStars())) + " 颗星解锁这一章"); }
+                if (open) { this.chapterSel = c; Sfx.Button(); } else { Aud.Play("err", 0.3); this.Toast(Tr.F("sel.need_stars", "还差 {0} 颗星解锁这一章", Convert.ToString(Math.Max(0, req[c] - this.prof.TotalStars())))); }
             }
         }
         int ch = this.chapterSel;
@@ -111,46 +136,52 @@ public partial class PwApp {
             PwApp.Plate(x, y - lift, w, hh, "");
             G.RRect(x + 10, y + 10 - lift, 272, 160, 6, 0xFF100E0C);
             if (open) { this.DrawGrid(this.previews[i], x + 11, y + 11 - lift, 270.0 / Sim.W, 1); }
-            else { G.TextC(x + w / 2, y + 90 - lift, "未解锁", 0xFF6A645C, 24, true); }
-            G.TextL(x + 16, y + 190 - lift, Convert.ToString(ch + 1) + "-" + Convert.ToString(k + 1) + "  " + l.name, open ? CText : 0xFF6A645C, 18, true);
+            else { PwApp.TextCF(x + w / 2, y + 90 - lift, Tr.T("sel.locked", "未解锁"), 0xFF6A645C, 24, true, w - 40); }
+            PwApp.TextLF(x + 16, y + 190 - lift, Convert.ToString(ch + 1) + "-" + Convert.ToString(k + 1) + "  " + l.name, open ? CText : 0xFF6A645C, 18, true, w - 30);
             if (l.newMat != "" && open) {
-                double tw = G.Measure(l.newMat, 11) + 14;
-                G.RRect(x + w - tw - 12, y + 180 - lift, tw, 20, 10, 0xFF6A4A1A);
-                G.TextC(x + w - tw / 2 - 12, y + 190 - lift, l.newMat, 0xFFFFE6A0, 11, true);
+                double tw = Math.Min(250, G.Measure(l.newMat, 11) + 16);
+                G.RRect(x + w - tw - 16, y + 144 - lift, tw, 20, 10, 0xE06A4A1A);
+                G.RStroke(x + w - tw - 16, y + 144 - lift, tw, 20, 10, 0x80FFD45C, 1);
+                PwApp.TextCF(x + w - tw / 2 - 16, y + 154 - lift, l.newMat, 0xFFFFE6A0, 11, true, tw - 10);
             }
-            if (open) { G.TextWrap(x + 16, y + 206 - lift, w - 30, l.brief, CDim, 12, 16); }
-            else { G.TextL(x + 16, y + 214 - lift, "先通关上一关", 0xFF6A645C, 13, false); }
+            if (open) {
+                double bfs = 12;
+                while (bfs > 9 && Tr.Wrap(l.brief, w - 30, bfs).Count > 2) { bfs = bfs - 0.5; }
+                List<string> bl = Tr.Wrap(l.brief, w - 30, bfs);
+                for (int q = 0; q < bl.Count && q < 2; q = q + 1) { G.Text(x + 16, y + 206 - lift + q * (bfs + 4), bl[q], CDim, bfs, false); }
+            }
+            else { PwApp.TextLF(x + 16, y + 214 - lift, Tr.T("sel.prev_first", "先通关上一关"), 0xFF6A645C, 13, false, w - 30); }
             for (int s = 0; s < 3; s = s + 1) { G.TextC(x + 28 + s * 24, y + 252 - lift, "★", s < this.prof.stars[i] ? 0xFFFFD45C : 0x30FFFFFF, 20, true); }
-            if (this.prof.bestUsed[i] > 0) { G.TextR(x + w - 16, y + 252 - lift, "最佳 " + Convert.ToString(this.prof.bestUsed[i]) + " 格", CDim, 12, false); }
+            if (this.prof.bestUsed[i] > 0) { PwApp.TextRF(x + w - 16, y + 252 - lift, Tr.F("sel.best", "最佳 {0} 格", Convert.ToString(this.prof.bestUsed[i])), CDim, 12, false, w - 120); }
             if (hov && Ui.clicked) { Ui.clicked = false; Sfx.Button(); this.Load(i); return; }
         }
-        if (this.Btn(30, 664, 140, 44, "返回", 0xFF4A4E56, true, 17)) { this.SetScreen(SMenu); }
+        if (this.Btn(30, 664, 140, 44, Tr.T("btn.back", "返回"), 0xFF4A4E56, true, 17)) { this.SetScreen(SMenu); }
     }
 
     void DrawGuide() {
-        G.TextC(640, 40, "材料图鉴", CBrass, 34, true);
+        G.TextC(640, 40, Tr.T("menu.guide", "材料图鉴"), CBrass, 34, true);
         int[] ms = new int[] { M.Sand, M.Water, M.Oil, M.Fire, M.Wood, M.Ice, M.Salt, M.Powder, M.Brick, M.Acid, M.Lava, M.Obsidian, M.Metal, M.Lamp, M.Seed, M.Plant, M.Torch, M.Steam, M.Stone, M.Ash };
         string[] ds = new string[] {
-            "下落、堆积成坡；能沉进水里。盖在火上会闷熄它。",
-            "流动、铺平；比油重。浇灭火焰化作蒸汽，稀释酸。",
-            "比水轻，浮在水面；一点就着，火势蔓延很快。",
-            "向上窜，寿命很短。点燃木、油、藤蔓，引爆火药。",
-            "固定不动。从下方点火烧得最快，烧尽留下灰烬。",
-            "固定不动。遇火、蒸汽、盐、熔岩、酸都会化开。",
-            "颗粒。碰到冰就化冰；在水里会慢慢溶掉。",
-            "像沙一样落下。遇火、熔岩、烫金属立刻爆炸。",
-            "坚固的墙。只怕爆炸和酸。",
-            "液体。溶解砖、木、沙、冰；会被消耗，遇水稀释。",
-            "黏稠液体。点燃一切可燃物，融冰；遇水凝成黑曜石。",
-            "熔岩遇水的产物。坚硬，炸不开也溶不掉。",
-            "固定不动。导热：一头烧热，热量传遍整根。",
-            "碰到火、熔岩或烫金属就会亮，亮了不会灭。",
-            "落在沙或灰上、碰到水就发芽，一直往上长。",
-            "吃掉相邻的水慢慢蔓延；能燃烧，火顺藤往上爬。",
-            "永不熄灭的火源，持续向上喷火。沙能压住它。",
-            "水被加热后产生，向上飘，冷却或碰冰变回水。",
-            "关卡结构，任何东西都破坏不了。",
-            "木头烧完的残渣，比沙轻。" };
+            Tr.T("guide.sand", "下落、堆积成坡；能沉进水里。盖在火上会闷熄它。"),
+            Tr.T("guide.water", "流动、铺平；比油重。浇灭火焰化作蒸汽，稀释酸。"),
+            Tr.T("guide.oil", "比水轻，浮在水面；一点就着，火势蔓延很快。"),
+            Tr.T("guide.fire", "向上窜，寿命很短。点燃木、油、藤蔓，引爆火药。"),
+            Tr.T("guide.wood", "固定不动。从下方点火烧得最快，烧尽留下灰烬。"),
+            Tr.T("guide.ice", "固定不动。遇火、蒸汽、盐、熔岩、酸都会化开。"),
+            Tr.T("guide.salt", "颗粒。碰到冰就化冰；在水里会慢慢溶掉。"),
+            Tr.T("guide.powder", "像沙一样落下。遇火、熔岩、烫金属立刻爆炸。"),
+            Tr.T("guide.brick", "坚固的墙。只怕爆炸和酸。"),
+            Tr.T("guide.acid", "液体。溶解砖、木、沙、冰；会被消耗，遇水稀释。"),
+            Tr.T("guide.lava", "黏稠液体。点燃一切可燃物，融冰；遇水凝成黑曜石。"),
+            Tr.T("guide.obsidian", "熔岩遇水的产物。坚硬，炸不开也溶不掉。"),
+            Tr.T("guide.metal", "固定不动。导热：一头烧热，热量传遍整根。"),
+            Tr.T("guide.lamp", "碰到火、熔岩或烫金属就会亮，亮了不会灭。"),
+            Tr.T("guide.seed", "落在沙或灰上、碰到水就发芽，一直往上长。"),
+            Tr.T("guide.plant", "吃掉相邻的水慢慢蔓延；能燃烧，火顺藤往上爬。"),
+            Tr.T("guide.torch", "永不熄灭的火源，持续向上喷火。沙能压住它。"),
+            Tr.T("guide.steam", "水被加热后产生，向上飘，冷却或碰冰变回水。"),
+            Tr.T("guide.stone", "关卡结构，任何东西都破坏不了。"),
+            Tr.T("guide.ash", "木头烧完的残渣，比沙轻。") };
         for (int i = 0; i < ms.Length; i = i + 1) {
             double x = 40 + (i % 2) * 605; double y = 76 + (i / 2) * 58;
             G.RRect(x, y, 590, 52, 8, (i / 2) % 2 == 0 ? 0xFF2E2C2A : 0xFF282624);
@@ -161,17 +192,17 @@ public partial class PwApp {
                 if (k % 4 == 3) { c = G.Lerp(c, 0xFF000000, 0.15); }
                 G.Rect(x + 12 + (k % 3) * 12, y + 8 + (k / 3) * 12, 12, 12, c);
             }
-            G.TextL(x + 62, y + 17, M.Name(ms[i]), CBrass, 17, true);
-            G.TextL(x + 62, y + 38, ds[i], CText, 13, false);
+            PwApp.TextLF(x + 62, y + 17, M.Name(ms[i]), CBrass, 17, true, 516);
+            PwApp.TextLF(x + 62, y + 38, ds[i], CText, 13, false, 516);
         }
-        if (this.Btn(40, 666, 140, 44, "返回", 0xFF4A4E56, true, 17)) { this.SetScreen(SMenu); }
+        if (this.Btn(40, 666, 140, 44, Tr.T("btn.back", "返回"), 0xFF4A4E56, true, 17)) { this.SetScreen(SMenu); }
     }
 
     void DrawAch() {
         int n = Ach.Count();
         int got = 0; for (int a = 0; a < n; a = a + 1) { if (this.prof.Has(a)) { got = got + 1; } }
-        G.TextL(40, 42, "成就", CBrass, 34, true);
-        G.TextR(1240, 42, Convert.ToString(got) + " / " + Convert.ToString(n) + " 已解锁", 0xFFFFD45C, 20, true);
+        G.TextL(40, 42, Tr.T("menu.ach", "成就"), CBrass, 34, true);
+        G.TextR(1240, 42, Tr.F("ach.count", "{0} / {1} 已解锁", Convert.ToString(got), Convert.ToString(n)), 0xFFFFD45C, 20, true);
         string[] nm = Ach.Names(); string[] ds = Ach.Descs();
         for (int a = 0; a < n; a = a + 1) {
             double x = 30 + (a % 3) * 410; double y = 80 + (a / 3) * 64;
@@ -181,21 +212,22 @@ public partial class PwApp {
             G.RStroke(x, y, 398, 58, 10, has ? CBrass : 0xFF403C38, has ? 1.5 : 1);
             G.Circle(x + 30, y + 29, 19, has ? 0xFFD9A441 : 0xFF3A3632);
             G.TextC(x + 30, y + 30, has ? "★" : "?", has ? 0xFF2A1A08 : 0xFF6A645C, 20, true);
-            G.TextL(x + 58, y + 18, nm[a], has ? 0xFFFFE6A0 : CText, 15, true);
-            G.TextL(x + 58, y + 38, ds[a], CDim, 12, false);
+            bool bar = !has && Ach.Target(a) > 1;
+            PwApp.TextLF(x + 58, y + 18, nm[a], has ? 0xFFFFE6A0 : CText, 15, true, bar ? 200 : (has ? 250 : 330));
+            PwApp.TextLF(x + 58, y + 38, ds[a], CDim, 12, false, bar ? 270 : 330);
             if (!has && Ach.Target(a) > 1) {
                 double p = (double)prog / Ach.Target(a);
                 G.RRect(x + 270, y + 12, 112, 8, 4, 0x50000000);
                 G.RRect(x + 270, y + 12, 112 * p, 8, 4, 0xFFB8782A);
                 G.TextR(x + 382, y + 32, Convert.ToString(prog) + "/" + Convert.ToString(Ach.Target(a)), CDim, 11, false);
-            } else if (has) { G.TextR(x + 384, y + 18, "已解锁", CGreen, 12, true); }
+            } else if (has) { PwApp.TextRF(x + 384, y + 18, Tr.T("ach.done", "已解锁"), CGreen, 12, true, 70); }
         }
-        if (this.Btn(30, 666, 140, 44, "返回", 0xFF4A4E56, true, 17)) { this.SetScreen(SMenu); }
+        if (this.Btn(30, 666, 140, 44, Tr.T("btn.back", "返回"), 0xFF4A4E56, true, 17)) { this.SetScreen(SMenu); }
     }
 
     // 音量条：返回新值
     double VolumeRow(double x, double y, string label, double v) {
-        G.TextL(x, y + 20, label, CText, 18, true);
+        PwApp.TextLF(x, y + 20, label, CText, 18, true, 112);
         if (this.Btn(x + 120, y, 44, 40, "－", 0xFF4A4E56, v > 0.001, 18)) { v = Math.Max(0, v - 0.1); }
         double bx = x + 176; double bw = 220;
         G.RRect(bx, y + 14, bw, 12, 6, 0x50000000);
@@ -207,71 +239,75 @@ public partial class PwApp {
     }
 
     void DrawSettings() {
-        G.TextL(40, 42, "设置", CBrass, 34, true);
-        PwApp.Plate(40, 86, 620, 560, "声音与显示");
-        double mv = this.VolumeRow(70, 120, "音乐音量", this.prof.musicVol);
-        double sv = this.VolumeRow(70, 180, "音效音量", this.prof.sfxVol);
+        G.TextL(40, 42, Tr.T("btn.settings", "设置"), CBrass, 34, true);
+        PwApp.Plate(40, 86, 620, 560, Tr.T("set.sound", "声音与显示"));
+        double mv = this.VolumeRow(70, 120, Tr.T("set.music", "音乐音量"), this.prof.musicVol);
+        double sv = this.VolumeRow(70, 180, Tr.T("set.sfx", "音效音量"), this.prof.sfxVol);
         if (mv != this.prof.musicVol || sv != this.prof.sfxVol) { this.prof.musicVol = mv; this.prof.sfxVol = sv; this.ApplyVolume(); this.Save(); }
-        if (this.Btn(70, 250, 250, 46, Sfx.Muted() ? "全部静音：开" : "全部静音：关", 0xFF4A4E56, true, 16)) { Sfx.ToggleMute(); }
-        if (this.Btn(340, 250, 250, 46, this.prof.showGrid ? "网格辅助线：开" : "网格辅助线：关", 0xFF4A4E56, true, 16)) { this.prof.showGrid = !this.prof.showGrid; this.Save(); }
-        if (this.Btn(70, 312, 250, 46, "重看新手教学", 0xFF5A6A48, true, 16)) {
+        if (this.Btn(70, 248, 250, 46, Sfx.Muted() ? Tr.T("set.mute_on", "全部静音：开") : Tr.T("set.mute_off", "全部静音：关"), 0xFF4A4E56, true, 16)) { Sfx.ToggleMute(); }
+        if (this.Btn(340, 248, 250, 46, this.prof.showGrid ? Tr.T("set.grid_on", "网格辅助线：开") : Tr.T("set.grid_off", "网格辅助线：关"), 0xFF4A4E56, true, 16)) { this.prof.showGrid = !this.prof.showGrid; this.Save(); }
+        if (this.Btn(70, 306, 250, 46, PwWin.IsFull() ? Tr.T("set.full_on", "全屏：开（F11）") : Tr.T("set.full_off", "全屏：关（F11）"), 0xFF4A4E56, true, 16)) { PwWin.Toggle(); }
+        if (this.Btn(340, 306, 250, 46, Tr.F("set.lang", "语言：{0}", Tr.Name(Tr.Code())), 0xFF3F6A8A, true, 16)) { this.langOpen = true; }
+        if (this.Btn(70, 364, 250, 46, Tr.T("set.retut", "重看新手教学"), 0xFF5A6A48, true, 16)) {
             for (int i = 0; i < this.prof.tut.Length; i = i + 1) { this.prof.tut[i] = 0; }
-            this.Save(); this.Toast("下次进入第 1、2 关会重新显示教学");
+            this.Save(); this.Toast(Tr.T("set.retut_toast", "下次进入第 1、2 关会重新显示教学"));
         }
-        if (this.Btn(340, 312, 250, 46, "重置存档", 0xFF8A3A2A, true, 16)) { this.confirmReset = true; }
-        G.TextWrap(70, 386, 560, "存档位置：" + this.prof.st.dir, CDim, 13, 19);
-        G.TextWrap(70, 430, 560, "存档在每次过关、失败、解锁成就、保存沙盒时自动写入；先写临时文件再整体替换，异常退出也不会损坏。", CDim, 13, 19);
-        G.TextWrap(70, 476, 560, "窗口可以自由拉伸，画面会等比缩放。", CDim, 13, 19);
-        G.RRect(66, 508, 568, 3, 2, 0x30FFFFFF);
-        G.TextL(70, 532, "工坊档案", CBrass, 16, true);
-        string[] sk = new string[] { "星星", "通关", "三星关", "累计投放", "引爆", "灭火", "融冰", "藤蔓生长" };
+        if (this.Btn(340, 364, 250, 46, Tr.T("set.reset", "重置存档"), 0xFF8A3A2A, true, 16)) { this.confirmReset = true; }
+        double iy = Tr.TextWrap(70, 432, 560, Tr.F("set.save_dir", "存档位置：{0}", this.prof.st.dir), CDim, 13, 18);
+        Tr.TextWrap(70, iy + 4, 560, Tr.T("set.save_note", "存档在每次过关、失败、解锁成就、保存沙盒时自动写入；先写临时文件再整体替换，异常退出也不会损坏。"), CDim, 13, 18);
+        G.RRect(66, 516, 568, 3, 2, 0x30FFFFFF);
+        G.TextL(70, 538, Tr.T("set.stats", "工坊档案"), CBrass, 16, true);
+        string[] sk = new string[] { Tr.T("stat.stars", "星星"), Tr.T("stat.cleared", "通关"), Tr.T("stat.three", "三星关"), Tr.T("stat.placed", "累计投放"), Tr.T("stat.boom", "引爆"), Tr.T("stat.fizz", "灭火"), Tr.T("stat.melt", "融冰"), Tr.T("stat.grow", "藤蔓生长") };
         long[] sv2 = new long[] { this.prof.TotalStars(), this.prof.Cleared(), this.prof.Count3(), this.prof.placed, this.prof.boom, this.prof.fizz, this.prof.melt, this.prof.grow };
         for (int i = 0; i < sk.Length; i = i + 1) {
-            double sx = 70 + (i % 4) * 142; double sy = 566 + (i / 4) * 40;
-            G.TextL(sx, sy, sk[i], CDim, 13, false);
-            G.TextL(sx + G.Measure(sk[i], 13) + 8, sy, Convert.ToString((int)sv2[i]), 0xFFFFE6A0, 15, true);
+            double sx = 70 + (i % 4) * 142; double sy = 572 + (i / 4) * 36;
+            string vs = Convert.ToString((int)sv2[i]);
+            double vw = G.Measure(vs, 15);
+            double lfs = Tr.Fit(sk[i], 132 - vw - 8, 13, 9);
+            G.TextL(sx, sy, sk[i], CDim, lfs, false);
+            G.TextL(sx + G.Measure(sk[i], lfs) + 6, sy, vs, 0xFFFFE6A0, 15, true);
         }
-        PwApp.Plate(690, 86, 550, 560, "操作说明");
-        string[] keys = new string[] { "左键拖动", "右键拖动", "1~9 / 点击", "E", "[  ]", "Z", "空格", "F", "R", "Esc" };
-        string[] what = new string[] { "在虚线框内投放当前材料", "擦除（关卡自带的结构擦不掉）", "选择材料", "橡皮", "笔刷变小 / 变大", "撤销上一笔（退回材料）", "定格 / 继续模拟", "三倍速模拟", "重来本关", "暂停菜单 / 返回" };
+        PwApp.Plate(690, 86, 550, 560, Tr.T("set.controls", "操作说明"));
+        string[] keys = new string[] { Tr.T("key.ldrag", "左键拖动"), Tr.T("key.rdrag", "右键拖动"), Tr.T("key.num", "1~9 / 点击"), "E", "[  ]", "Z", Tr.T("key.space", "空格"), "F", "R", "Esc" };
+        string[] what = new string[] { Tr.T("keyd.place", "在虚线框内投放当前材料"), Tr.T("keyd.erase", "擦除（关卡自带的结构擦不掉）"), Tr.T("keyd.pick", "选择材料"), Tr.T("tool.eraser", "橡皮"), Tr.T("keyd.brush", "笔刷变小 / 变大"), Tr.T("keyd.undo", "撤销上一笔（退回材料）"), Tr.T("keyd.freeze", "定格 / 继续模拟"), Tr.T("keyd.fast", "三倍速模拟"), Tr.T("keyd.restart", "重来本关"), Tr.T("keyd.back", "暂停菜单 / 返回") };
         for (int i = 0; i < keys.Length; i = i + 1) {
             G.RRect(716, 116 + i * 50, 140, 36, 8, 0xFF3A3632);
-            G.TextC(786, 134 + i * 50, keys[i], 0xFFFFE6A0, 15, true);
-            G.TextL(874, 134 + i * 50, what[i], CText, 15, false);
+            PwApp.TextCF(786, 134 + i * 50, keys[i], 0xFFFFE6A0, 15, true, 128);
+            PwApp.TextLF(870, 134 + i * 50, what[i], CText, 15, false, 356);
         }
-        if (this.Btn(40, 664, 140, 44, "返回", 0xFF4A4E56, true, 17)) { this.SetScreen(this.settingsFrom); return; }
+        if (this.Btn(40, 664, 140, 44, Tr.T("btn.back", "返回"), 0xFF4A4E56, true, 17)) { this.SetScreen(this.settingsFrom); return; }
         if (this.confirmReset) {
             Ui.Dim(0.65);
-            PwApp.Plate(400, 230, 480, 240, "确认");
-            G.TextC(640, 290, "真的要清除全部进度吗？", CText, 22, true);
-            G.TextC(640, 326, "星级、成就、每日记录都会被清空，无法恢复。", CRed, 15, false);
-            if (this.Btn(430, 390, 190, 50, "取消", 0xFF4A4E56, true, 18)) { this.confirmReset = false; }
-            if (this.Btn(660, 390, 190, 50, "确认清除", 0xFF8A3A2A, true, 18)) {
+            PwApp.Plate(370, 230, 540, 240, Tr.T("set.confirm", "确认"));
+            PwApp.TextCF(640, 290, Tr.T("set.reset_q", "真的要清除全部进度吗？"), CText, 22, true, 500);
+            PwApp.TextCF(640, 326, Tr.T("set.reset_warn", "星级、成就、每日记录都会被清空，无法恢复。"), CRed, 15, false, 500);
+            if (this.Btn(410, 390, 210, 50, Tr.T("btn.cancel", "取消"), 0xFF4A4E56, true, 18)) { this.confirmReset = false; }
+            if (this.Btn(660, 390, 210, 50, Tr.T("set.reset_yes", "确认清除"), 0xFF8A3A2A, true, 18)) {
                 this.confirmReset = false;
                 if (!this.Testing()) { this.prof.Reset(); }
                 this.chapterSel = 0;
-                this.Toast("存档已重置");
+                this.Toast(Tr.T("set.reset_done", "存档已重置"));
             }
         }
     }
 
     void DrawSlots() {
         Ui.Dim(0.65);
-        PwApp.Plate(160, 120, 960, 470, "沙盒存档槽");
+        PwApp.Plate(160, 120, 960, 470, Tr.T("slot.title", "沙盒存档槽"));
         for (int n = 0; n < 4; n = n + 1) {
             double x = 190 + n * 230; double y = 160;
             G.RRect(x, y, 210, 330, 10, 0xFF2E2C2A);
             G.RStroke(x, y, 210, 330, 10, 0xFF5A5650, 1);
-            G.TextC(x + 105, y + 22, "存档 " + Convert.ToString(n + 1), CBrass, 17, true);
+            PwApp.TextCF(x + 105, y + 22, Tr.F("slot.n", "存档 {0}", Convert.ToString(n + 1)), CBrass, 17, true, 190);
             G.RRect(x + 10, y + 40, 190, 112, 6, 0xFF100E0C);
             Sim s = n < this.slotSims.Count ? this.slotSims[n] : null;
             if (s != null) { this.DrawGrid(s, x + 11, y + 41, 188.0 / Sim.W, 1); }
-            else { G.TextC(x + 105, y + 96, "空", 0xFF6A645C, 22, true); }
-            if (this.Btn(x + 15, y + 176, 180, 46, "保存到这里", 0xFFB8782A, true, 16)) { this.SaveSlot(n); }
-            if (this.Btn(x + 15, y + 232, 180, 46, "读取", 0xFF3F7A9A, s != null, 16)) { this.LoadSlot(n); return; }
+            else { PwApp.TextCF(x + 105, y + 96, Tr.T("slot.empty", "空"), 0xFF6A645C, 22, true, 180); }
+            if (this.Btn(x + 15, y + 176, 180, 46, Tr.T("slot.save", "保存到这里"), 0xFFB8782A, true, 16)) { this.SaveSlot(n); }
+            if (this.Btn(x + 15, y + 232, 180, 46, Tr.T("slot.load", "读取"), 0xFF3F7A9A, s != null, 16)) { this.LoadSlot(n); return; }
         }
-        G.TextC(640, 530, "保存当前画布（火、烟、蒸汽不会保存）。读取前会自动记一步撤销。", CDim, 14, false);
-        if (this.Btn(560, 546, 160, 34, "关闭 Esc", 0xFF4A4E56, true, 15)) { this.slotsOpen = false; }
+        PwApp.TextCF(640, 530, Tr.T("slot.note", "保存当前画布（火、烟、蒸汽不会保存）。读取前会自动记一步撤销。"), CDim, 14, false, 900);
+        if (this.Btn(560, 546, 160, 34, Tr.T("slot.close", "关闭 Esc"), 0xFF4A4E56, true, 15)) { this.slotsOpen = false; }
     }
 
     // ---------------- 巡演截图 ----------------
@@ -284,7 +320,7 @@ public partial class PwApp {
         Snap.EndOff(this.tour + "/" + n + ".zpx", 1280, 720);
         this.clicked = click;
     }
-    void Tour(GuiHost h, double dt) {
+    void Tour(Game.Foundation.Gui.GuiHost h, double dt) {
         this.tourWait = this.tourWait - dt;
         if (this.tourWait > 0) { return; }
         int s = this.tourStep;
@@ -295,7 +331,7 @@ public partial class PwApp {
         this.toastT = 0;
         if (s != 18) { this.achShow = -1; this.achQ.Clear(); }
         if (s == 0) { for (int i = 0; i < 500; i = i + 1) { this.MenuTick(); } this.SetScreen(SMenu); this.tourWait = 0.5; }
-        else if (s == 1) { this.screenT = 1; this.Shot("pw-01-menu"); this.chapterSel = 0; this.SetScreen(SSelect); }
+        else if (s == 1) { this.screenT = 1; this.langOpen = true; this.Shot("pw-00-lang"); this.langOpen = false; this.Shot("pw-01-menu"); this.chapterSel = 0; this.SetScreen(SSelect); }
         else if (s == 2) { this.screenT = 1; this.mx = 500; this.my = 200; this.Shot("pw-02-select"); this.chapterSel = 3; }
         else if (s == 3) { this.screenT = 1; this.Shot("pw-03-select-ch4"); this.SetScreen(SGuide); }
         else if (s == 4) { this.screenT = 1; this.Shot("pw-04-guide"); this.SetScreen(SAch); }

@@ -89,9 +89,15 @@ public partial class PwApp : IGuiHostLoop {
     KRng prng;
     double screenT;
     int lastScreen = -1;
+    bool langOpen;
+    int dailyAttempt;
+    string lastLang = "";
 
-    public void Start(GuiHost h) {
+    public void Start(Game.Foundation.Gui.GuiHost h) {
         if (Environment.GetEnvironmentVariable("KIT_GPU") != "1") { Canvas.SetBackend(0); }
+        PwApp.InitLang();
+        this.lastLang = Tr.Code();
+        PwWin.Init(h, "zan-powder");
         Sfx.Init("zan-powder");
         Aud.Init("zan-powder", 1);
         this.fx = new Kit.Fx();
@@ -140,6 +146,26 @@ public partial class PwApp : IGuiHostLoop {
             while (!this.tourDone && guard < 20000) { this.Step(0.05); this.Tour(h, 0.05); guard = guard + 1; }
             h.RequestStop();
         }
+    }
+
+    static bool langInited;
+    static void InitLang() {
+        if (PwApp.langInited) { return; }
+        PwApp.langInited = true;
+        LangData.Register();
+        Tr.Init("zan-powder");
+    }
+    // 切换语言后：关卡/每日的名称、简报、目标文字按新语言重建
+    void Relocalize() {
+        List<Level> fresh = Level.All();
+        for (int i = 0; i < this.levels.Count && i < fresh.Count; i = i + 1) { PwApp.CopyTexts(this.levels[i], fresh[i]); }
+        PwApp.CopyTexts(this.sandbox, Level.Sandbox());
+        if (this.dailyLv != null) { PwApp.CopyTexts(this.dailyLv, Daily.Make(this.dailyDay, this.dailyAttempt)); }
+        this.lastLang = Tr.Code();
+    }
+    static void CopyTexts(Level d, Level s) {
+        d.name = s.name; d.brief = s.brief; d.tip = s.tip; d.newMat = s.newMat;
+        for (int j = 0; j < d.goals.Count && j < s.goals.Count; j = j + 1) { d.goals[j].text = s.goals[j].text; }
     }
 
     void ApplyVolume() {
@@ -290,7 +316,7 @@ public partial class PwApp : IGuiHostLoop {
         this.holdT = 0;
         this.EvalGoals();
         Aud.Play("link", 0.4);
-        this.Toast("已撤销上一笔（材料退回）");
+        this.Toast(Tr.T("toast.undo", "已撤销上一笔（材料退回）"));
     }
 
     void EvalGoals() {
@@ -345,9 +371,9 @@ public partial class PwApp : IGuiHostLoop {
             for (int i = 0; i < this.lv.goals.Count; i = i + 1) {
                 Goal g = this.lv.goals[i];
                 if (g.Constraint() && !g.ok) {
-                    if (g.kind == 7) { this.Fail("超过时限：" + g.text); }
-                    else if (g.kind == 6) { this.Fail(g.text + "：被越界了"); }
-                    else { this.Fail(g.text + " 未能保住"); }
+                    if (g.kind == 7) { this.Fail(Tr.F("fail.time", "超过时限：{0}", g.text)); }
+                    else if (g.kind == 6) { this.Fail(Tr.F("fail.zone", "{0}：被越界了", g.text)); }
+                    else { this.Fail(Tr.F("fail.keep", "{0} 未能保住", g.text)); }
                     return;
                 }
                 if (!g.ok) { all = false; }
@@ -432,7 +458,7 @@ public partial class PwApp : IGuiHostLoop {
         this.Load(idx);
         this.replay = true; this.rk = 0; this.rsub = 0; this.rwait = -1;
         this.phase = PRun;
-        this.Toast("解法演示：看看参考做法（不计成绩）");
+        this.Toast(Tr.T("toast.replay", "解法演示：看看参考做法（不计成绩）"));
     }
 
     // ---------------- 每日 ----------------
@@ -452,15 +478,22 @@ public partial class PwApp : IGuiHostLoop {
         for (int a = 0; a < 8; a = a + 1) {
             Level l = Daily.Make(day, a);
             tries[0] = a + 1;
-            if (this.RunSolutionLv(l, -2, 60 * 120, 0)) { usedRef = this.TotalUsed(); return Daily.Make(day, a); }
+            if (this.RunSolutionLv(l, -2, 60 * 120, 0)) { usedRef = this.TotalUsed(); this.dailyAttempt = a; return Daily.Make(day, a); }
         }
+        this.dailyAttempt = 0;
         Level f = Daily.Make(day, 0);
         usedRef = this.TotalBudget() / 2;
         return f;
     }
 
     // ---------------- 主循环 ----------------
-    public void Event(GuiHost h, int kind, int code) {
+    public void Event(Game.Foundation.Gui.GuiHost h, int kind, int code) {
+        if (PwWin.Key(kind, code)) { return; }
+        if (Tr.NeedsPick() || this.langOpen) {
+            if (kind == 2 && code == 0) { this.clicked = true; }
+            if (kind == 4 && (code == 27 || code == 13) && !Tr.NeedsPick()) { this.langOpen = false; }
+            return;
+        }
         if (kind == 2 && code == 0) {
             if (this.screen == SPlay && this.tutStep >= 0 && this.TutInfo()) { this.AdvanceTut(); return; }
             this.clicked = true; this.lDown = true;
@@ -505,10 +538,11 @@ public partial class PwApp : IGuiHostLoop {
         if (this.screen != SMenu) { this.SetScreen(SMenu); }
     }
 
-    public void FixedUpdate(GuiHost h, int dt) { }
+    public void FixedUpdate(Game.Foundation.Gui.GuiHost h, int dt) { }
 
-    public void Update(GuiHost h, int dms) {
+    public void Update(Game.Foundation.Gui.GuiHost h, int dms) {
         double dt = Math.Min(0.05, Math.Max(0.001, dms / 1000.0));
+        PwWin.Update();
         if (!this.replay) { this.mx = G.MouseX(h.MouseX()); this.my = G.MouseY(h.MouseY()); }
         this.Step(dt);
         if (this.tour != null && this.tour != "") { this.Tour(h, dt); }
@@ -575,7 +609,7 @@ public partial class PwApp : IGuiHostLoop {
         this.RefreshSlots();
         if (this.Testing()) { this.slotSims[n] = this.sim.Clone(); }
         Aud.Play("ok", 0.5);
-        this.Toast("已保存到存档槽 " + Convert.ToString(n + 1));
+        this.Toast(Tr.F("toast.saved", "已保存到存档槽 {0}", Convert.ToString(n + 1)));
     }
     void LoadSlot(int n) {
         Sim s = this.slotSims[n];
@@ -584,7 +618,7 @@ public partial class PwApp : IGuiHostLoop {
         this.sim.CopyFrom(s);
         this.slotsOpen = false;
         Aud.Play("ok", 0.5);
-        this.Toast("已读取存档槽 " + Convert.ToString(n + 1));
+        this.Toast(Tr.F("toast.loaded", "已读取存档槽 {0}", Convert.ToString(n + 1)));
     }
     void RefreshSlots() {
         if (this.Testing() && this.slotSims.Count == 4) { return; }
@@ -614,7 +648,7 @@ public partial class PwApp : IGuiHostLoop {
         Aud.Play("noise", 0.4);
     }
 
-    public void Stop(GuiHost h) { if (this.sim != null) { this.SyncStats(); } this.Save(); }
+    public void Stop(Game.Foundation.Gui.GuiHost h) { if (this.sim != null) { this.SyncStats(); } this.Save(); }
 
     // ---------------- 参考解验证 ----------------
     bool RunSolution(int idx, int maxFrames, int stopAt) { return this.RunSolutionLv(idx < 0 ? this.sandbox : this.levels[idx], idx, maxFrames, stopAt); }
@@ -685,7 +719,8 @@ public partial class PwApp : IGuiHostLoop {
 
 public class PwMain {
     static void Main() {
-        GuiHost host = new GuiHost("粉末工坊", 1280, 720, 16);
+        PwApp.InitLang();
+        Game.Foundation.Gui.GuiHost host = new Game.Foundation.Gui.GuiHost(Tr.T("app.title", "粉末工坊"), 1280, 720, 16);
         host.Run(new PwApp());
     }
 }

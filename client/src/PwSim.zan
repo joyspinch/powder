@@ -28,7 +28,7 @@ public class M {
     public const int Count = 22;
 
     public static string Name(int m) {
-        string[] t = new string[] { "空", "石", "沙", "水", "油", "火", "木", "烟", "蒸汽", "灰", "冰", "火药", "藤蔓", "炉芯", "砖", "酸", "熔岩", "盐", "种子", "金属", "灯", "黑曜石" };
+        string[] t = new string[] { Tr.T("mat.empty", "空"), Tr.T("mat.stone", "石"), Tr.T("mat.sand", "沙"), Tr.T("mat.water", "水"), Tr.T("mat.oil", "油"), Tr.T("mat.fire", "火"), Tr.T("mat.wood", "木"), Tr.T("mat.smoke", "烟"), Tr.T("mat.steam", "蒸汽"), Tr.T("mat.ash", "灰"), Tr.T("mat.ice", "冰"), Tr.T("mat.powder", "火药"), Tr.T("mat.plant", "藤蔓"), Tr.T("mat.torch", "炉芯"), Tr.T("mat.brick", "砖"), Tr.T("mat.acid", "酸"), Tr.T("mat.lava", "熔岩"), Tr.T("mat.salt", "盐"), Tr.T("mat.seed", "种子"), Tr.T("mat.metal", "金属"), Tr.T("mat.lamp", "灯"), Tr.T("mat.obsidian", "黑曜石") };
         return t[m];
     }
     public static int Color(int m) {

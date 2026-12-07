@@ -1,4 +1,5 @@
 using System;
+using Kit;
 using System.IO;
 using System.Collections.Generic;
 
@@ -138,17 +139,59 @@ public class Profile {
 // 成就
 public class Ach {
     public static string[] Names() { return new string[] {
-        "初出茅庐", "沙水入门", "玩火高手", "冰雪聪明", "爆破专家", "化学家", "冶金师", "园丁",
-        "第一颗三星", "精打细算", "完美主义", "星光满天", "大满贯",
-        "轰！", "消防员", "融冰者", "腐蚀者", "绿手指", "点灯人", "黑曜石匠",
-        "沙盒艺术家", "每日打卡", "坚持不懈", "观摩学习", "速战速决", "零浪费" }; }
+        Tr.T("ach.1.name", "初出茅庐"),
+        Tr.T("ach.2.name", "沙水入门"),
+        Tr.T("ach.3.name", "玩火高手"),
+        Tr.T("ach.4.name", "冰雪聪明"),
+        Tr.T("ach.5.name", "爆破专家"),
+        Tr.T("ach.6.name", "化学家"),
+        Tr.T("ach.7.name", "冶金师"),
+        Tr.T("ach.8.name", "园丁"),
+        Tr.T("ach.9.name", "第一颗三星"),
+        Tr.T("ach.10.name", "精打细算"),
+        Tr.T("ach.11.name", "完美主义"),
+        Tr.T("ach.12.name", "星光满天"),
+        Tr.T("ach.13.name", "大满贯"),
+        Tr.T("ach.14.name", "轰！"),
+        Tr.T("ach.15.name", "消防员"),
+        Tr.T("ach.16.name", "融冰者"),
+        Tr.T("ach.17.name", "腐蚀者"),
+        Tr.T("ach.18.name", "绿手指"),
+        Tr.T("ach.19.name", "点灯人"),
+        Tr.T("ach.20.name", "黑曜石匠"),
+        Tr.T("ach.21.name", "沙盒艺术家"),
+        Tr.T("ach.22.name", "每日打卡"),
+        Tr.T("ach.23.name", "坚持不懈"),
+        Tr.T("ach.24.name", "观摩学习"),
+        Tr.T("ach.25.name", "速战速决"),
+        Tr.T("ach.26.name", "零浪费") }; }
     public static string[] Descs() { return new string[] {
-        "通关第一关", "通关「沙与水」全部 6 关", "通关「火与木」全部 6 关", "通关「冰与盐」全部 6 关", "通关「火药与砖」全部 6 关",
-        "通关「酸蚀」全部 6 关", "通关「熔岩与金属」全部 6 关", "通关「生长」全部 6 关",
-        "任意一关拿到三星", "10 关三星", "30 关三星", "累计 100 颗星", "全部 42 关三星",
-        "累计引爆 100 次", "累计灭火 / 汽化 500 次", "累计融化 1000 格冰", "酸累计溶解 500 格", "藤蔓累计生长 1000 格",
-        "累计点亮 200 格灯", "累计生成 100 格黑曜石",
-        "保存一次沙盒作品", "完成一次每日挑战", "每日挑战连续 3 天", "看一次解法演示", "10 秒内通关任意一关", "用量不到三星线一半就通关" }; }
+        Tr.T("ach.1.desc", "通关第一关"),
+        Tr.T("ach.2.desc", "通关「沙与水」全部 6 关"),
+        Tr.T("ach.3.desc", "通关「火与木」全部 6 关"),
+        Tr.T("ach.4.desc", "通关「冰与盐」全部 6 关"),
+        Tr.T("ach.5.desc", "通关「火药与砖」全部 6 关"),
+        Tr.T("ach.6.desc", "通关「酸蚀」全部 6 关"),
+        Tr.T("ach.7.desc", "通关「熔岩与金属」全部 6 关"),
+        Tr.T("ach.8.desc", "通关「生长」全部 6 关"),
+        Tr.T("ach.9.desc", "任意一关拿到三星"),
+        Tr.T("ach.10.desc", "10 关三星"),
+        Tr.T("ach.11.desc", "30 关三星"),
+        Tr.T("ach.12.desc", "累计 100 颗星"),
+        Tr.T("ach.13.desc", "全部 42 关三星"),
+        Tr.T("ach.14.desc", "累计引爆 100 次"),
+        Tr.T("ach.15.desc", "累计灭火 / 汽化 500 次"),
+        Tr.T("ach.16.desc", "累计融化 1000 格冰"),
+        Tr.T("ach.17.desc", "酸累计溶解 500 格"),
+        Tr.T("ach.18.desc", "藤蔓累计生长 1000 格"),
+        Tr.T("ach.19.desc", "累计点亮 200 格灯"),
+        Tr.T("ach.20.desc", "累计生成 100 格黑曜石"),
+        Tr.T("ach.21.desc", "保存一次沙盒作品"),
+        Tr.T("ach.22.desc", "完成一次每日挑战"),
+        Tr.T("ach.23.desc", "每日挑战连续 3 天"),
+        Tr.T("ach.24.desc", "看一次解法演示"),
+        Tr.T("ach.25.desc", "10 秒内通关任意一关"),
+        Tr.T("ach.26.desc", "用量不到三星线一半就通关") }; }
     public static int Count() { return 26; }
     // 返回进度（0..target）
     public static int Target(int a) {

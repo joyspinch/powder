@@ -109,6 +109,30 @@ PW_DBG=13:600,19:250 ./build/mac/powder                   # 调试：第 N 关�
 | 7-5 | 三路合流 | 15s | 700 / 1610 |
 | 7-6 | 大师之作 | 9s | 205 / 330 |
 
+## 语言与全屏
+
+支持 16 种语言：简体中文（源语言）、繁體中文、English、日本語、한국어、Русский、Español、Português (BR)、Deutsch、Français、Italiano、Polski、Türkçe、Tiếng Việt、ไทย、Bahasa Indonesia。
+
+- **首次启动**：先显示语言选择页，默认选中系统语言（`Tr.SystemDefault()`）。
+- **切换**：设置页「语言」按钮打开同一个选择页，点选立即生效；关卡名、简报、目标、每日关文字会按新语言重建（`PwApp.Relocalize`）。
+- **全屏**：设置页「全屏」按钮或 F11。
+- **翻译范围**：544 个键，覆盖 20 种材料与图鉴说明、7 章、42 关的名称/简报/提示/目标/新要素标签、8 种每日模板与修饰、26 个成就、全部教学步骤、设置、存档槽、结算与失败原因、Toast。
+- **术语表**：`lang/GLOSSARY.md`（材料、章节、核心概念的 16 语统一译名）。
+- **排版**：按钮统一用 `Tr.Fit` 缩字号；段落用 `Tr.TextWrap`（拉丁语按词断行，中日韩泰按字）；关卡卡片简介最多两行并自动缩字。
+
+```bash
+python3 ../tools/lang.py extract client/src                               # 重新生成 lang/zh-Hans.json（改了中文文案后）
+python3 ../tools/lang.py check client/src                                 # 15 种语言：缺失 / 多余 / 占位符，必须全 0
+python3 ../common/platform/tools/loc.py check lang --base zh-Hans --langs all   # 残留汉字 / 空串 / 超长（超长为警告）
+client/tools/tour-lang.sh en ja ru de th                                  # 各语言巡演截图 → shots/i18n/<lang>/（不入库）
+```
+
+`build.sh` 在 zanc 之前自动跑 `lang.py gen` 生成 `client/src/LangData.zan`。
+
+**验收结果（2026-12）**：`lang.py check` 15 种语言均 544/544、0 缺失、0 占位符错误；`loc.py check` 0 错误（只有「超长」警告，都由 Fit/Wrap 处理）；`KIT_LANG=en/ja/ru/de/th` 各跑完整巡演 25 张，逐张检查无溢出、截断、重叠、残留中文，无 `[lang] missing` 输出；`PW_CHECK` 仍为 42/42 通过、42/42 空操作失败、42/42 参考解三星。
+
+**工具链注意**：当前 zanc 下 `common/kit/KitWin.zan` 的 `GuiHost` 有歧义（`Gui.Engine.GuiHost` 与 `Game.Foundation.Gui.GuiHost`），所以本项目用本地副本 `client/src/PwWin.zan`（写全名），`build.sh` 编译 kit 时排除 KitWin.zan。kit 修好后可改回 `KitWin`。
+
 ## 已知不足
 
 - 难度只用参考解验证过「能解、三星能达成」，没有真人试玩数据。后期关卡（尤其 5、6、7 章）对放置位置比较敏感，可能偏难。
