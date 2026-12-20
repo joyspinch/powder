@@ -1,8 +1,8 @@
 using System;
 using System.IO;
 using System.Collections.Generic;
-using Gui;
-using Game.Foundation.Gui;
+using Zan.Gui;
+using Zan.Game.Foundation.Gui;
 using Kit;
 
 // 粉末工坊 v3：7 章 42 关物理谜题 + 每日挑战 + 带存档槽的自由沙盒 + 成就。
@@ -93,11 +93,11 @@ public partial class PwApp : IGuiHostLoop {
     int dailyAttempt;
     string lastLang = "";
 
-    public void Start(Game.Foundation.Gui.GuiHost h) {
+    public void Start(Zan.Game.Foundation.Gui.GuiHost h) {
         if (Environment.GetEnvironmentVariable("KIT_GPU") != "1") { Canvas.SetBackend(0); }
         PwApp.InitLang();
         this.lastLang = Tr.Code();
-        PwWin.Init(h, "zan-powder");
+        KitWin.Init(h, "zan-powder");
         Sfx.Init("zan-powder");
         Aud.Init("zan-powder", 1);
         this.fx = new Kit.Fx();
@@ -487,8 +487,8 @@ public partial class PwApp : IGuiHostLoop {
     }
 
     // ---------------- 主循环 ----------------
-    public void Event(Game.Foundation.Gui.GuiHost h, int kind, int code) {
-        if (PwWin.Key(kind, code)) { return; }
+    public void Event(Zan.Game.Foundation.Gui.GuiHost h, int kind, int code) {
+        if (KitWin.Key(kind, code)) { return; }
         if (Tr.NeedsPick() || this.langOpen) {
             if (kind == 2 && code == 0) { this.clicked = true; }
             if (kind == 4 && (code == 27 || code == 13) && !Tr.NeedsPick()) { this.langOpen = false; }
@@ -538,11 +538,11 @@ public partial class PwApp : IGuiHostLoop {
         if (this.screen != SMenu) { this.SetScreen(SMenu); }
     }
 
-    public void FixedUpdate(Game.Foundation.Gui.GuiHost h, int dt) { }
+    public void FixedUpdate(Zan.Game.Foundation.Gui.GuiHost h, int dt) { }
 
-    public void Update(Game.Foundation.Gui.GuiHost h, int dms) {
+    public void Update(Zan.Game.Foundation.Gui.GuiHost h, int dms) {
         double dt = Math.Min(0.05, Math.Max(0.001, dms / 1000.0));
-        PwWin.Update();
+        KitWin.Update();
         if (!this.replay) { this.mx = G.MouseX(h.MouseX()); this.my = G.MouseY(h.MouseY()); }
         this.Step(dt);
         if (this.tour != null && this.tour != "") { this.Tour(h, dt); }
@@ -648,7 +648,7 @@ public partial class PwApp : IGuiHostLoop {
         Aud.Play("noise", 0.4);
     }
 
-    public void Stop(Game.Foundation.Gui.GuiHost h) { if (this.sim != null) { this.SyncStats(); } this.Save(); }
+    public void Stop(Zan.Game.Foundation.Gui.GuiHost h) { if (this.sim != null) { this.SyncStats(); } this.Save(); }
 
     // ---------------- 参考解验证 ----------------
     bool RunSolution(int idx, int maxFrames, int stopAt) { return this.RunSolutionLv(idx < 0 ? this.sandbox : this.levels[idx], idx, maxFrames, stopAt); }
@@ -720,7 +720,7 @@ public partial class PwApp : IGuiHostLoop {
 public class PwMain {
     static void Main() {
         PwApp.InitLang();
-        Game.Foundation.Gui.GuiHost host = new Game.Foundation.Gui.GuiHost(Tr.T("app.title", "粉末工坊"), 1280, 720, 16);
+        Zan.Game.Foundation.Gui.GuiHost host = new Zan.Game.Foundation.Gui.GuiHost(Tr.T("app.title", "粉末工坊"), 1280, 720, 16);
         host.Run(new PwApp());
     }
 }

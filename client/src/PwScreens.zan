@@ -1,11 +1,12 @@
 using System;
 using System.Collections.Generic;
-using Gui;
+using Zan.Gui;
 using Kit;
+using Zan.Game.Foundation.Gui;
 
 // 局外界面：封面、选关、图鉴、成就、设置、沙盒存档槽、巡演。
 public partial class PwApp {
-    public void Render(Game.Foundation.Gui.GuiHost h, Canvas c, double alpha) { this.Frame(c, h.StageWidth(), h.StageHeight()); }
+    public void Render(Zan.Game.Foundation.Gui.GuiHost h, Canvas c, double alpha) { this.Frame(c, h.StageWidth(), h.StageHeight()); }
 
     void Frame(Canvas c, int sw, int sh) {
         G.Begin(c, sw, sh);
@@ -246,7 +247,7 @@ public partial class PwApp {
         if (mv != this.prof.musicVol || sv != this.prof.sfxVol) { this.prof.musicVol = mv; this.prof.sfxVol = sv; this.ApplyVolume(); this.Save(); }
         if (this.Btn(70, 248, 250, 46, Sfx.Muted() ? Tr.T("set.mute_on", "全部静音：开") : Tr.T("set.mute_off", "全部静音：关"), 0xFF4A4E56, true, 16)) { Sfx.ToggleMute(); }
         if (this.Btn(340, 248, 250, 46, this.prof.showGrid ? Tr.T("set.grid_on", "网格辅助线：开") : Tr.T("set.grid_off", "网格辅助线：关"), 0xFF4A4E56, true, 16)) { this.prof.showGrid = !this.prof.showGrid; this.Save(); }
-        if (this.Btn(70, 306, 250, 46, PwWin.IsFull() ? Tr.T("set.full_on", "全屏：开（F11）") : Tr.T("set.full_off", "全屏：关（F11）"), 0xFF4A4E56, true, 16)) { PwWin.Toggle(); }
+        if (this.Btn(70, 306, 250, 46, KitWin.IsFull() ? Tr.T("set.full_on", "全屏：开（F11）") : Tr.T("set.full_off", "全屏：关（F11）"), 0xFF4A4E56, true, 16)) { KitWin.Toggle(); }
         if (this.Btn(340, 306, 250, 46, Tr.F("set.lang", "语言：{0}", Tr.Name(Tr.Code())), 0xFF3F6A8A, true, 16)) { this.langOpen = true; }
         if (this.Btn(70, 364, 250, 46, Tr.T("set.retut", "重看新手教学"), 0xFF5A6A48, true, 16)) {
             for (int i = 0; i < this.prof.tut.Length; i = i + 1) { this.prof.tut[i] = 0; }
@@ -320,7 +321,7 @@ public partial class PwApp {
         Snap.EndOff(this.tour + "/" + n + ".zpx", 1280, 720);
         this.clicked = click;
     }
-    void Tour(Game.Foundation.Gui.GuiHost h, double dt) {
+    void Tour(Zan.Game.Foundation.Gui.GuiHost h, double dt) {
         this.tourWait = this.tourWait - dt;
         if (this.tourWait > 0) { return; }
         int s = this.tourStep;

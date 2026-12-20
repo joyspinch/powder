@@ -2,3 +2,4 @@ name = powder
 type = gui
 entry = src/PwApp.zan
 target = exe
+capabilities = ["Clipboard", "File", "Native", "Net", "Process"]

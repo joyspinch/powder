@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-using Gui;
+using Zan.Gui;
 using Kit;
 
 // 对局画面：网格、侧栏、工具栏、简报、结算、暂停、教学。
